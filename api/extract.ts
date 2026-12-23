@@ -189,6 +189,21 @@ const normalizeEnum = (value: unknown, allowed: Set<string>, fallback: string) =
 const toCleanString = (value: unknown) =>
   typeof value === 'string' ? value.trim() : ''
 
+const parseAddress = (value: string) => {
+  const trimmed = value.trim()
+  const cleaned = trimmed.split(',')[0].trim()
+  if (!cleaned || cleaned.includes(':')) return null
+  const digitCount = cleaned.replace(/\D/g, '').length
+  if (digitCount > 6) return null
+  const match = cleaned.match(/^(.+?)\s+(\d{1,6})\s*([A-Za-z0-9/-]*)?$/)
+  if (!match) return null
+  return {
+    street: match[1].trim(),
+    houseNumber: match[2],
+    houseNumberAddition: match[3]?.trim() || '',
+  }
+}
+
 const normalizeBoolean = (value: unknown, fallback: boolean) => {
   if (typeof value === 'boolean') return value
   if (typeof value === 'string') {
@@ -215,7 +230,7 @@ const normalizeCompanyActive = (value: unknown) => {
   if (['unknown', 'onbekend', 'nvt', 'n.v.t.'].includes(normalized)) {
     return 'unknown'
   }
-  return normalized
+  return 'unknown'
 }
 
 const normalizeGridOperator = (value: unknown) => {
@@ -268,8 +283,7 @@ const expandConnectionsByEans = (
   }
 
   if (connections.length === 1 && uniqueEans.length > 1) {
-    const base = connections[0]
-    return uniqueEans.map((ean) => ({ ...base, eanCode: ean }))
+    return uniqueEans.map(ean => connections[0].eanCode===ean ? connections[0] : normalizeConnection({eanCode:ean}, source))
   }
 
   const existing = new Set(
@@ -291,9 +305,8 @@ const expandConnectionsByEans = (
   })
 
   if (remaining.length > 0) {
-    const base = connections[0]
     for (const ean of remaining) {
-      updated.push({ ...base, eanCode: ean })
+      updated.push(normalizeConnection({eanCode:ean},source))
     }
   }
 
@@ -303,7 +316,7 @@ const expandConnectionsByEans = (
 const normalizeConnection = (raw: unknown, defaultSource?: string) => {
   const input = isObject(raw) ? raw : {}
   const eanDigits = toCleanString(input.eanCode).replace(/\D/g, '')
-  const eanCode = eanDigits.length >= 18 ? eanDigits.slice(0, 18) : eanDigits
+  const eanCode = eanDigits
 
   const telemetryCodeRaw = toCleanString(input.telemetryCode).toUpperCase()
   const telemetryCode =
@@ -327,12 +340,40 @@ const normalizeConnection = (raw: unknown, defaultSource?: string) => {
           : '',
     ) || ''
 
+  let deliveryStreet = toCleanString(input.deliveryStreet)
+  let deliveryHouseNumber = toCleanString(input.deliveryHouseNumber)
+  let deliveryHouseNumberAddition = toCleanString(input.deliveryHouseNumberAddition)
+  if (deliveryStreet) {
+    const parsed = parseAddress(deliveryStreet)
+    if (parsed && (!deliveryHouseNumber || deliveryHouseNumber===parsed.houseNumber)) {
+      deliveryStreet = parsed.street
+      deliveryHouseNumber = parsed.houseNumber
+      if (!deliveryHouseNumberAddition) {
+        deliveryHouseNumberAddition = parsed.houseNumberAddition
+      }
+    }
+  }
+
+  let invoiceStreet = toCleanString(input.invoiceStreet)
+  let invoiceHouseNumber = toCleanString(input.invoiceHouseNumber)
+  let invoiceHouseNumberAddition = toCleanString(
+    input.invoiceHouseNumberAddition,
+  )
+  if (invoiceStreet) {
+    const parsed = parseAddress(invoiceStreet)
+    if (parsed && (!invoiceHouseNumber || invoiceHouseNumber===parsed.houseNumber)) {
+      invoiceStreet = parsed.street
+      invoiceHouseNumber = parsed.houseNumber
+      if (!invoiceHouseNumberAddition) {
+        invoiceHouseNumberAddition = parsed.houseNumberAddition
+      }
+    }
+  }
+
   const connection: AnyRecord = {
     eanCode,
     product: normalizeEnum(input.product, PRODUCT_OPTIONS, 'Onbekend'),
     tenaamstelling,
-    legalName,
-    tradeName,
     companyActive,
     kvkNumber: toCleanString(input.kvkNumber).replace(/\D/g, ''),
     iban: toCleanString(input.iban).replace(/\s+/g, '').toUpperCase(),
@@ -350,15 +391,15 @@ const normalizeConnection = (raw: unknown, defaultSource?: string) => {
       TELEMETRY_TYPE_OPTIONS,
       'Onbekend',
     ),
-    deliveryStreet: toCleanString(input.deliveryStreet),
-    deliveryHouseNumber: toCleanString(input.deliveryHouseNumber),
-    deliveryHouseNumberAddition: toCleanString(input.deliveryHouseNumberAddition),
+    deliveryStreet,
+    deliveryHouseNumber,
+    deliveryHouseNumberAddition,
     deliveryPostcode: toCleanString(input.deliveryPostcode).toUpperCase(),
     deliveryCity: toCleanString(input.deliveryCity),
     invoiceSameAsDelivery: normalizeBoolean(input.invoiceSameAsDelivery, true),
-    invoiceStreet: toCleanString(input.invoiceStreet),
-    invoiceHouseNumber: toCleanString(input.invoiceHouseNumber),
-    invoiceHouseNumberAddition: toCleanString(input.invoiceHouseNumberAddition),
+    invoiceStreet,
+    invoiceHouseNumber,
+    invoiceHouseNumberAddition,
     invoicePostcode: toCleanString(input.invoicePostcode).toUpperCase(),
     invoiceCity: toCleanString(input.invoiceCity),
     gridOperator: normalizeGridOperator(input.gridOperator),
@@ -556,7 +597,9 @@ TELEMETRIE:
 - Als slimme meter genoemd → Slimme meter
 - Zo niet duidelijk → redelijke inschatting
 
+Gebruik alleen expliciete klantgegevens voor KvK, tekenbevoegde, contact, meetcode en IBAN. Laat ontbrekende namen leeg.
 ADRES LOGICA:
+- Zet huisnummer en toevoeging altijd in hun eigen velden.
 - Prioriteit: Leveringsadres / Aansluitadres
 - Factuuradres alleen als expliciet gelabeld
 - Leverancier- of netbeheerder-adressen NIET gebruiken als leveringsadres
@@ -599,8 +642,6 @@ Schema:
       "eanCode": "",
       "product": "Onbekend",
       "tenaamstelling": "",
-      "legalName": "",
-      "tradeName": "",
       "companyActive": "unknown",
       "kvkNumber": "",
       "iban": "",
@@ -751,7 +792,7 @@ export default async function handler(request: Request) {
     const groqRequestBody = {
       model: groqModel,
       temperature: 0,
-      max_output_tokens: 1800,
+      max_output_tokens: 6000,
       input: groqInput,
     }
 
@@ -775,7 +816,7 @@ export default async function handler(request: Request) {
     const openAiRequestBody = {
       model: openAiModel,
       temperature: 0,
-      max_output_tokens: 1800,
+      max_output_tokens: 6000,
       input: [
         {
           role: 'system',

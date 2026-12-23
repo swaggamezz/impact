@@ -45,15 +45,6 @@ const LABEL_ALIASES: Record<ConnectionField, string[]> = {
     'klant',
     'naam klant',
   ],
-  legalName: [
-    'juridische naam',
-    'legal name',
-    'statutaire naam',
-  ],
-  tradeName: [
-    'handelsnaam',
-    'trade name',
-  ],
   companyActive: [
     'status bedrijf',
     'actief',
@@ -120,6 +111,9 @@ const LABEL_ALIASES: Record<ConnectionField, string[]> = {
   source: ['bron', 'source'],
   invoiceSameAsDelivery: ['factuuradres gelijk aan leveringsadres', 'factuuradres hetzelfde'],
   addressWarning: [],
+  kvkChecked: [],
+  sourceFile: [],
+  uploadedAt: [],
 }
 
 const ADDRESS_LABELS = {
@@ -291,7 +285,7 @@ const parseAddress = (value: string) => {
   if (!cleaned || cleaned.includes(':')) return null
   const digitCount = cleaned.replace(/\D/g, '').length
   if (digitCount > 6) return null
-  const match = cleaned.match(/^(.+?)\s+(\d{1,6})\s*([A-Za-z0-9\-\/]*)?$/)
+  const match = cleaned.match(/^(.+?)\s+(\d{1,6})\s*([A-Za-z0-9/-]*)?$/)
   if (!match) return null
   return {
     street: match[1].trim(),
@@ -308,7 +302,7 @@ const lineHasIgnoreWord = (line: string) => {
 }
 
 const getValueAfterSeparator = (line: string) => {
-  const match = line.match(/[:\-]\s*(.+)$/)
+  const match = line.match(/[:-]\s*(.+)$/)
   return match?.[1]?.trim() ?? ''
 }
 
@@ -370,7 +364,7 @@ const findEanCodes = (text: string) => {
 }
 
 const POSTCODE_CITY_REGEX =
-  /(\d{4}\s?[A-Z]{2}|\d{4})\s+([A-Za-z][A-Za-z\s\-]+)(?:,|$)/
+  /(\d{4}\s?[A-Z]{2}|\d{4})\s+([A-Za-z][A-Za-z\s-]+)(?:,|$)/
 
 const findPostcodeAndCity = (text: string, skipSupplier = true) => {
   const lines = text
@@ -700,10 +694,10 @@ const extractFieldsFromBlock = (block: string) => {
   }
 
   for (const line of lines) {
-    const labelValueMatch = line.match(/^(.+?)[\:\-]\s*(.+)$/)
+    const labelValueMatch = line.match(/^(.+?)[:-]\s*(.+)$/)
     const spacedMatch = line.match(/^(.+?)\s{2,}(.+)$/)
     const looseMatch = line.match(
-      /^([A-Za-z][A-Za-z0-9\s\/-]{2,25})\s+(.+)$/,
+      /^([A-Za-z][A-Za-z0-9\s/-]{2,25})\s+(.+)$/,
     )
     const match = labelValueMatch ?? spacedMatch ?? looseMatch
     if (match) {

@@ -1,410 +1,306 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { Check, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
 import { ConnectionForm } from '../components/ConnectionForm'
 import { useReview } from '../contexts/reviewContext'
-import { buildKvkPatch, applyKvkPatch } from '../services/kvkMapping'
+import { useConnections } from '../hooks/useConnections'
+import { buildKvkPatch } from '../services/kvkMapping'
 import { getKvkProfile } from '../services/kvkService'
-import { getAllConnections, setConnections } from '../services/storageService'
-import { isValidKvk, validateConnection } from '../utils/validation'
-import type { ConnectionDraft } from '../models/connection'
-import type { KvkProfile, KvkSignatory } from '../types/kvk'
+import { getAllConnections, saveConnections } from '../services/storageService'
+import { validateConnection, isValidKvk } from '../utils/validation'
+import { address, missing, splitDuplicates } from '../utils/dossier'
+import type { ConnectionDraft as Draft } from '../models/connection'
 
-export const ReviewPage = () => {
-  const {
-    connections: pendingConnections,
-    report,
-    setPendingConnections,
-    clearPending,
-  } = useReview()
-  const navigate = useNavigate()
-  const [selectedId, setSelectedId] = useState<string | null>(
-    pendingConnections[0]?.id ?? null,
-  )
-  const [saving, setSaving] = useState(false)
-  const [kvkSuggestions, setKvkSuggestions] = useState<
-    Record<
-      string,
-      {
-        status: 'loading' | 'applied' | 'error'
-        kvkNumber: string
-        profile?: KvkProfile
-        error?: string
-      }
-    >
-  >({})
-  const kvkSuggestionsRef = useRef(kvkSuggestions)
-
+function useAutofill() {
+  const { connections, setPendingConnections } = useReview()
+  const [initial] = useState(connections)
+  const [messages, setMessages] = useState<Record<string, string>>({})
   useEffect(() => {
-    kvkSuggestionsRef.current = kvkSuggestions
-  }, [kvkSuggestions])
-
-  useEffect(() => {
-    if (!selectedId && pendingConnections.length > 0) {
-      setSelectedId(pendingConnections[0].id)
-    }
-  }, [pendingConnections, selectedId])
-
-  useEffect(() => {
-    let active = true
-    const controllers: AbortController[] = []
-
-    const validConnections = pendingConnections.filter((connection) =>
-      isValidKvk(connection.kvkNumber),
-    )
-
-    setKvkSuggestions((prev) => {
-      const next: typeof prev = {}
-      let changed = false
-      for (const connection of validConnections) {
-        const existing = prev[connection.id]
-        if (existing && existing.kvkNumber === connection.kvkNumber) {
-          next[connection.id] = existing
-        } else {
-          changed = true
-        }
-      }
-      if (Object.keys(prev).length !== Object.keys(next).length) {
-        changed = true
-      }
-      return changed ? next : prev
-    })
-
-    for (const connection of validConnections) {
-      const existing = kvkSuggestionsRef.current[connection.id]
-      if (
-        existing &&
-        existing.kvkNumber === connection.kvkNumber &&
-        (existing.status === 'loading' ||
-          existing.status === 'applied' ||
-          existing.status === 'error')
-      ) {
-        continue
-      }
-      const controller = new AbortController()
-      controllers.push(controller)
-      setKvkSuggestions((prev) => ({
-        ...prev,
-        [connection.id]: {
-          status: 'loading',
-          kvkNumber: connection.kvkNumber ?? '',
-        },
-      }))
-
-      getKvkProfile(connection.kvkNumber ?? '', controller.signal)
-        .then((profile) => {
-          if (!active) return
-          const autoSignatory =
-            profile.signatories.length === 1 ? profile.signatories[0] : undefined
-          const patch = buildKvkPatch(profile, autoSignatory as KvkSignatory | undefined)
-          setPendingConnections((prev) =>
-            prev.map((entry) =>
-              entry.id === connection.id ? applyKvkPatch(entry, patch) : entry,
-            ),
-          )
-          setKvkSuggestions((prev) => ({
-            ...prev,
-            [connection.id]: {
-              status: 'applied',
-              kvkNumber: connection.kvkNumber ?? '',
-              profile,
-            },
-          }))
-        })
-        .catch(() => {
-          if (!active) return
-          setKvkSuggestions((prev) => ({
-            ...prev,
-            [connection.id]: {
-              status: 'error',
-              kvkNumber: connection.kvkNumber ?? '',
-              error: 'KVK lookup mislukt.',
-            },
-          }))
-        })
-    }
-
-    return () => {
-      active = false
-      controllers.forEach((controller) => controller.abort())
-    }
-  }, [pendingConnections])
-
-  const selectedConnection = pendingConnections.find(
-    (connection) => connection.id === selectedId,
-  )
-
-  const incompleteCount = useMemo(
-    () =>
-      pendingConnections.filter(
-        (connection) => Object.keys(validateConnection(connection)).length > 0,
-      ).length,
-    [pendingConnections],
-  )
-
-  const kvkAppliedItems = useMemo(
-    () =>
-      pendingConnections
-        .map((connection) => ({
-          connection,
-          suggestion: kvkSuggestions[connection.id],
-        }))
-        .filter(
-          (item) =>
-            item.suggestion?.status === 'applied' && item.suggestion.profile,
-        ),
-    [pendingConnections, kvkSuggestions],
-  )
-
-  const kvkErrorItems = useMemo(
-    () =>
-      pendingConnections
-        .map((connection) => ({
-          connection,
-          suggestion: kvkSuggestions[connection.id],
-        }))
-        .filter((item) => item.suggestion?.status === 'error'),
-    [pendingConnections, kvkSuggestions],
-  )
-
-  const handleChange = (
-    id: string,
-    field: keyof ConnectionDraft,
-    value: string | boolean,
-  ) => {
-    setPendingConnections((prev) =>
-      prev.map((connection) =>
-        connection.id === id
-          ? {
-              ...connection,
-              [field]:
-                typeof value === 'string' && field.toLowerCase().includes('postcode')
-                  ? value.toUpperCase()
-                  : value,
-            }
-          : connection,
+    const controller = new AbortController()
+    const queue = Array.from(
+      new Set(
+        initial
+          .filter((c) => isValidKvk(c.kvkNumber) && !c.kvkChecked)
+          .map((c) => c.kvkNumber!.replace(/\s/g, '')),
       ),
     )
-  }
-
-  const handleRemove = (id: string) => {
-    const next = pendingConnections.filter((connection) => connection.id !== id)
-    setPendingConnections(next)
-    if (selectedId === id) {
-      setSelectedId(next[0]?.id ?? null)
-    }
-  }
-
-  const handleSaveAll = async () => {
-    if (pendingConnections.length === 0 || saving) return
-    if (incompleteCount > 0) {
-      const proceed = window.confirm(
-        `${incompleteCount} aansluiting${
-          incompleteCount === 1 ? '' : 'en'
-        } ${incompleteCount === 1 ? 'is' : 'zijn'} nog incompleet. Toch opslaan in overzicht?`,
-      )
-      if (!proceed) {
-        return
+    const originals = new Map(initial.map((c) => [c.id, c]))
+    async function worker() {
+      while (queue.length && !controller.signal.aborted) {
+        const number = queue.shift()!
+        try {
+          const profile = await getKvkProfile(number, controller.signal)
+          if (controller.signal.aborted) return
+          if (profile.kvkNumber !== number) throw Error()
+          const changes = buildKvkPatch(
+            profile,
+            profile.signatories.length === 1
+              ? profile.signatories[0]
+              : undefined,
+          )
+          setPendingConnections((prev) =>
+            prev.map((c) => {
+              const before = originals.get(c.id)
+              if (
+                !before ||
+                before.kvkNumber?.replace(/\s/g, '') !== number ||
+                c.kvkNumber !== before.kvkNumber ||
+                c.kvkChecked
+              )
+                return c
+              const patch = { ...changes }
+              const invoiceEdited = Object.keys(patch).some(
+                (k) =>
+                  k.startsWith('invoice') &&
+                  c[k as keyof Draft] !== before[k as keyof Draft],
+              )
+              for (const field of Object.keys(patch) as (keyof Draft)[]) {
+                if (
+                  before[field] !== c[field] ||
+                  (invoiceEdited && field.startsWith('invoice')) ||
+                  (field.startsWith('authorized') && c.authorizedSignatory)
+                )
+                  delete patch[field]
+              }
+              return { ...c, ...patch, kvkChecked: true }
+            }),
+          )
+          setMessages((prev) => ({
+            ...prev,
+            [number]:
+              'KVK gevonden in de testomgeving. Controleer de aangevulde gegevens.',
+          }))
+        } catch {
+          if (!controller.signal.aborted)
+            setMessages((prev) => ({
+              ...prev,
+              [number]:
+                'KVK niet kunnen ophalen. Vul de gegevens handmatig in.',
+            }))
+        }
       }
     }
+    const timer = window.setTimeout(
+      () => void Promise.all([worker(), worker()]),
+      50,
+    )
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [initial, setPendingConnections])
+  return messages
+}
+export function ReviewPage() {
+  const {
+    connections: items,
+    setPendingConnections,
+    report,
+    clearPending,
+  } = useReview()
+  const { connections: existing } = useConnections()
+  const messages = useAutofill()
+  const [selected, setSelected] = useState('')
+  const [filter, setFilter] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const navigate = useNavigate()
+  const { duplicates } = splitDuplicates(items, existing)
+  const incomplete = items.filter(missing)
+  const rows =
+    filter && incomplete.length
+      ? items.filter((c) => missing(c) || c.id === selected)
+      : items
+  const current = rows.find((c) => c.id === selected) ?? rows[0] ?? items[0]
+  const index = rows.indexOf(current)
+  async function save() {
+    if (saving) return
     setSaving(true)
-    const existing = await getAllConnections()
-    await setConnections([...existing, ...pendingConnections])
-    clearPending()
-    setSaving(false)
-    navigate('/connections')
+    try {
+      const { duplicates, unique } = splitDuplicates(
+        items,
+        await getAllConnections(),
+      )
+      const skip =
+        duplicates.length &&
+        confirm(
+          duplicates.length +
+            ' dubbele EAN-code(s) gevonden. Kies OK om ze over te slaan of Annuleren om terug te gaan.',
+        )
+      if (duplicates.length && !skip) return
+      const count = unique.filter(missing).length
+      if (count && !confirm(count + ' incompleet. Toch opslaan?')) return
+      if (unique.length) await saveConnections(unique)
+      clearPending()
+      navigate('/connections')
+    } catch {
+      setError('Opslaan mislukt. Probeer het opnieuw.')
+    } finally {
+      setSaving(false)
+    }
   }
-
-  if (pendingConnections.length === 0) {
+  if (!current)
     return (
-      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-sm">
-        <h2 className="text-lg font-semibold">Geen detecties om te controleren</h2>
-        <p className="mt-2 text-sm text-slate-600">
-          Start eerst een detectie vanuit foto, PDF of Excel.
-        </p>
-        <Link
-          to="/upload"
-          className="btn-primary mt-4"
-        >
-          Naar upload
+      <div className="panel empty">
+        <h2>Alles gecontroleerd</h2>
+        <Link to="/upload" className="btn-primary mx-auto mt-4 w-fit">
+          Documenten uploaden
         </Link>
       </div>
     )
-  }
-
+  const message = messages[current.kvkNumber?.replace(/\s/g, '') || '']
   return (
-    <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">Controleer de gegevens</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              {pendingConnections.length} aansluiting
-              {pendingConnections.length === 1 ? '' : 'en'} uit detectie.
-            </p>
+    <>
+      <div className="toolbar">
+        <div>
+          <h1>Controleer je gegevens</h1>
+          <p>
+            {items.length} gevonden · {incomplete.length} incompleet
+          </p>
+        </div>
+        <button
+          className="quiet danger"
+          onClick={() => {
+            if (
+              confirm(
+                'Alle gevonden aansluitingen uit de controle verwijderen?',
+              )
+            )
+              clearPending()
+          }}
+        >
+          Controle wissen
+        </button>
+      </div>
+      {!!duplicates.length && (
+        <p className="notice warn">
+          {duplicates.length} dubbele EAN-code(s). Controleer ze voor het
+          opslaan.
+        </p>
+      )}
+      {report?.warnings.map((w, i) => (
+        <p key={i} className="notice warn">
+          {w}
+        </p>
+      ))}
+      <div className="grid gap-5 lg:grid-cols-[270px_minmax(0,1fr)] items-start">
+        <aside className="panel lg:sticky lg:top-4 !p-4">
+          <label className="row text-sm mb-3">
+            <input
+              type="checkbox"
+              checked={filter}
+              disabled={!filter && !incomplete.length}
+              onChange={(e) => {
+                setFilter(e.target.checked)
+                setSelected('')
+              }}
+            />
+            Alleen incompleet
+          </label>
+          <select
+            aria-label="Kies aansluiting"
+            className="field lg:hidden"
+            value={current.id}
+            onChange={(e) => setSelected(e.target.value)}
+          >
+            {rows.map((c, i) => (
+              <option value={c.id} key={c.id}>
+                {i + 1}. {address(c)} · {c.product}
+              </option>
+            ))}
+          </select>
+          <div className="hidden lg:block max-h-[60vh] overflow-y-auto">
+            {rows.map((c, i) => (
+              <button
+                key={c.id}
+                onClick={() => {
+                  setSelected(c.id)
+                  window.scrollTo(0, 0)
+                }}
+                className={
+                  'text-left block w-full p-3 rounded-xl text-sm ' +
+                  (c.id === current.id
+                    ? 'bg-teal-50 text-teal-800'
+                    : 'hover:bg-slate-50')
+                }
+              >
+                <strong className="truncate block">
+                  {i + 1}. {address(c)}
+                </strong>
+                {c.product} ·{' '}
+                {missing(c) ? missing(c) + ' te controleren' : 'Compleet'}
+                {duplicates.includes(c) ? ' · Dubbel' : ''}
+              </button>
+            ))}
           </div>
-          <div className="flex flex-wrap gap-3">
-            <Link
-              to="/upload"
-              className="btn-secondary text-xs"
-            >
-              Terug naar upload
-            </Link>
+        </aside>
+        <div className="min-w-0">
+          <div className="row mb-3 justify-between">
+            <strong className="truncate">
+              {current.sourceFile || 'Aansluiting'}{' '}
+              {duplicates.includes(current) && ' · Dubbel'}
+            </strong>
             <button
-              type="button"
-              onClick={handleSaveAll}
-              disabled={saving}
-              className="btn-primary text-xs disabled:cursor-not-allowed"
+              className="iconbtn danger"
+              aria-label="Aansluiting verwijderen"
+              onClick={() => {
+                if (confirm('Deze aansluiting verwijderen?'))
+                  setPendingConnections((prev) =>
+                    prev.filter((c) => c.id !== current.id),
+                  )
+              }}
             >
-              {saving ? 'Opslaan...' : 'Opslaan in overzicht'}
+              <Trash2 size={18} />
+            </button>
+          </div>
+          {message && <p className="notice">{message}</p>}
+          <ConnectionForm
+            key={current.id}
+            value={current}
+            errors={validateConnection(current)}
+            showErrors
+            onChange={(field, value) =>
+              setPendingConnections((prev) =>
+                prev.map((c) =>
+                  c.id === current.id ? { ...c, [field]: value } : c,
+                ),
+              )
+            }
+          />
+          <div className="panel stickybar row justify-between mt-4">
+            {error && <p role="alert">{error}</p>}
+            <div className="flex items-center text-sm">
+              <button
+                className="iconbtn"
+                aria-label="Vorige"
+                disabled={index <= 0}
+                onClick={() => {
+                  setSelected(rows[index - 1].id)
+                  window.scrollTo(0, 0)
+                }}
+              >
+                <ChevronLeft />
+              </button>
+              {index + 1}/{rows.length}
+              <button
+                className="iconbtn"
+                aria-label="Volgende"
+                disabled={index >= rows.length - 1}
+                onClick={() => {
+                  setSelected(rows[index + 1].id)
+                  window.scrollTo(0, 0)
+                }}
+              >
+                <ChevronRight />
+              </button>
+            </div>
+            <button className="btn-primary" disabled={saving} onClick={save}>
+              <Check size={16} />
+              Alles opslaan
             </button>
           </div>
         </div>
-        {incompleteCount > 0 && (
-          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            {incompleteCount} aansluiting
-            {incompleteCount === 1 ? '' : 'en'} missen verplichte velden.
-          </div>
-        )}
-        {kvkAppliedItems.length > 0 && (
-          <div className="mt-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            <p className="font-semibold">
-              KvK gevonden, bedrijfsgegevens zijn aangevuld. Je kunt dit aanpassen.
-            </p>
-            <ul className="space-y-1 text-xs text-emerald-900">
-              {kvkAppliedItems.map(({ connection, suggestion }) => (
-                <li key={`kvk-${connection.id}`}>
-                  {(suggestion?.profile?.legalName ||
-                    suggestion?.profile?.tradeName ||
-                    connection.tenaamstelling ||
-                    'Bedrijf') as string}{' '}
-                  (KvK {suggestion?.kvkNumber})
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {kvkErrorItems.length > 0 && (
-          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            KVK lookup mislukt voor{' '}
-            {kvkErrorItems.length === 1
-              ? '1 aansluiting.'
-              : `${kvkErrorItems.length} aansluitingen.`}{' '}
-            Vul dit handmatig in.
-          </div>
-        )}
-        {report?.warnings?.length ? (
-          <ul className="mt-4 space-y-2 text-sm text-slate-600">
-            {report.warnings.map((warning, index) => (
-              <li key={`warning-${index}-${warning}`}>{warning}</li>
-            ))}
-          </ul>
-        ) : null}
-        {report?.errors?.length ? (
-          <ul className="mt-3 space-y-2 text-sm text-red-600">
-            {report.errors.map((error, index) => (
-              <li key={`error-${index}-${error}`}>{error}</li>
-            ))}
-          </ul>
-        ) : null}
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-600">
-            Foto OCR: {report?.bySource.photo ?? 0}
-          </div>
-          <div className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-600">
-            PDF OCR: {report?.bySource.pdf ?? 0}
-          </div>
-          <div className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-600">
-            Excel import: {report?.bySource.excel ?? 0}
-          </div>
-        </div>
-      </section>
-
-      <div className="grid gap-6 lg:grid-cols-[1fr,2fr]">
-        <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p className="px-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Aansluitingen
-          </p>
-          <div className="mt-3 space-y-2">
-            {pendingConnections.map((connection, index) => {
-              const errors = validateConnection(connection)
-              const errorCount = Object.keys(errors).length
-              const active = connection.id === selectedId
-              return (
-                <button
-                  key={connection.id}
-                  type="button"
-                  onClick={() => setSelectedId(connection.id)}
-                  className={`flex w-full flex-col gap-1 rounded-xl border px-4 py-3 text-left text-sm transition ${
-                    active
-                      ? 'border-[var(--impact-blue)] bg-[var(--impact-blue)] text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <span className="font-semibold">
-                    Aansluiting {index + 1}
-                  </span>
-                  <span className={active ? 'text-white/80' : 'text-slate-500'}>
-                    {connection.tenaamstelling || connection.eanCode || 'Onbekend'}
-                  </span>
-                  {errorCount > 0 ? (
-                    <span className="text-xs font-semibold text-amber-500">
-                      {errorCount} fout
-                      {errorCount === 1 ? '' : 'en'}
-                    </span>
-                  ) : (
-                    <span className="text-xs font-semibold text-emerald-500">
-                      Compleet
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-          <button
-            type="button"
-            onClick={clearPending}
-            className="btn-secondary mt-4 w-full text-xs"
-          >
-            Verwijder alle detecties
-          </button>
-        </aside>
-
-        <section className="space-y-4">
-          {selectedConnection ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-                <div>
-                  <p className="text-sm font-semibold text-slate-800">
-                    {selectedConnection.tenaamstelling || 'Aansluiting bewerken'}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    EAN: {selectedConnection.eanCode || 'Onbekend'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemove(selectedConnection.id)}
-                  className="rounded-full border border-red-200 px-3 py-1 text-xs font-semibold text-red-600 transition hover:border-red-300"
-                >
-                  Verwijder aansluiting
-                </button>
-              </div>
-              <ConnectionForm
-                value={selectedConnection}
-                errors={validateConnection(selectedConnection)}
-                showErrors
-                onChange={(field, value) =>
-                  handleChange(selectedConnection.id, field, value)
-                }
-              />
-            </>
-          ) : (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
-              Selecteer een aansluiting om te bewerken.
-            </div>
-          )}
-        </section>
       </div>
-    </div>
+    </>
   )
 }

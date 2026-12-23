@@ -1,86 +1,155 @@
 import { Link } from 'react-router-dom'
+import {
+  ArrowRight,
+  ChevronRight,
+  CloudUpload,
+  FileDown,
+  Files,
+  ListChecks,
+  PenLine,
+  RotateCcw,
+  BookOpen,
+  Check,
+} from 'lucide-react'
+import { useReview } from '../contexts/reviewContext'
 import { useUploads } from '../contexts/uploadContext'
 import { useConnections } from '../hooks/useConnections'
-
-export const HomePage = () => {
+import { demoMode } from '../services/storageService'
+import { missing, startDemo } from '../utils/dossier'
+import { Landscape } from '../components/Landscape'
+export function HomePage() {
   const { connections, reset } = useConnections()
-  const { clearUploads } = useUploads()
-
-  const handleReset = async () => {
-    const confirmed = window.confirm(
-      'Weet je zeker dat je alle aansluitingen wilt verwijderen?',
+  const { connections: pending, clearPending } = useReview()
+  const { photoFiles, pdfFiles, excelFiles, clearUploads } = useUploads()
+  const resume = sessionStorage.getItem(
+    demoMode ? 'demo.manual' : 'impact.manual',
+  )
+  const total = connections.length
+  const count = connections.filter(missing).length
+  const files = photoFiles.length + pdfFiles.length + excelFiles.length
+  const steps = [
+    [
+      Files,
+      'Gegevens toevoegen',
+      files
+        ? files + ' bestanden geselecteerd'
+        : 'Upload je facturen of vul zelf in.',
+      '/upload',
+      'blue',
+    ],
+    [
+      ListChecks,
+      'Aansluitingen controleren',
+      pending.length
+        ? pending.length + ' te controleren'
+        : count
+          ? count + ' incompleet'
+          : total
+            ? 'Alle gegevens zijn ingevuld.'
+            : 'Controleer en vul aan waar nodig.',
+      pending.length ? '/controle' : '/connections',
+      'mint',
+    ],
+    [
+      FileDown,
+      'Dossier exporteren',
+      'Download als Excel, CSV of PDF.',
+      '/export',
+      'purple',
+    ],
+  ] as const
+  const current = pending.length ? 1 : !total ? 0 : count ? 1 : 2
+  async function clear() {
+    if (
+      !confirm(
+        'Alle opgeslagen aansluitingen, uploads en concepten in deze browser wissen? Dit kun je niet ongedaan maken.',
+      )
     )
-    if (!confirmed) return
-    clearUploads()
-    await reset()
+      return
+    try {
+      await reset()
+      clearUploads()
+      clearPending()
+      sessionStorage.removeItem(demoMode ? 'demo.manual' : 'impact.manual')
+    } catch {
+      alert('Wissen is niet gelukt. Controleer je browseropslag.')
+    }
   }
-
   return (
-    <div className="space-y-8">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
-          Start
-        </p>
-        <h2 className="mt-2 text-xl font-semibold sm:text-2xl">
-          Hoe wil je aansluiten aanleveren?
-        </h2>
-        <p className="mt-2 text-sm text-slate-600 sm:text-base">
-          Kies uploaden voor documenten, of voeg direct handmatig een aansluiting toe.
-        </p>
-
-        <div className="mt-6 grid gap-4 sm:grid-cols-2">
-          <Link
-            to="/upload"
-            className="group w-full rounded-2xl border border-[var(--impact-blue)] bg-[var(--impact-blue)] px-5 py-5 text-left text-white shadow-sm transition hover:bg-[var(--impact-navy)] focus:outline-none focus:ring-2 focus:ring-[var(--impact-blue)] focus:ring-offset-2"
-          >
-            <p className="text-base font-semibold sm:text-lg">Upload documenten</p>
-            <p className="mt-1 text-xs text-blue-100 sm:text-sm">
-              Foto, PDF of Excel in 1 flow
-            </p>
-          </Link>
-          <Link
-            to="/connections/new"
-            className="group w-full rounded-2xl border border-[var(--impact-blue)] bg-[var(--impact-blue)] px-5 py-5 text-left text-white shadow-sm transition hover:bg-[var(--impact-navy)] focus:outline-none focus:ring-2 focus:ring-[var(--impact-blue)] focus:ring-offset-2"
-          >
-            <p className="text-base font-semibold sm:text-lg">Handmatig toevoegen</p>
-            <p className="mt-1 text-xs text-blue-100 sm:text-sm">
-              Snel 1 aansluiting invullen
-            </p>
-          </Link>
-          <Link
-            to="/connections"
-            className="group w-full rounded-2xl border border-slate-200 bg-white px-5 py-5 text-left text-slate-800 shadow-sm transition hover:border-[var(--impact-blue)] hover:text-[var(--impact-blue)] focus:outline-none focus:ring-2 focus:ring-[var(--impact-blue)] focus:ring-offset-2"
-          >
-            <p className="text-base font-semibold sm:text-lg">Overzicht</p>
-            <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-              Bekijk, bewerk en verwijder aansluitingen
-            </p>
-          </Link>
-          <Link
-            to="/export"
-            className="group w-full rounded-2xl border border-slate-200 bg-white px-5 py-5 text-left text-slate-800 shadow-sm transition hover:border-[var(--impact-blue)] hover:text-[var(--impact-blue)] focus:outline-none focus:ring-2 focus:ring-[var(--impact-blue)] focus:ring-offset-2"
-          >
-            <p className="text-base font-semibold sm:text-lg">Export</p>
-            <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-              Download Excel, CSV of PDF
-            </p>
-          </Link>
-        </div>
-
-        <div className="mt-6 flex items-center justify-between gap-3 border-t border-slate-200 pt-4">
-          <p className="text-xs text-slate-500">
-            {connections.length} aansluiting
-            {connections.length === 1 ? '' : 'en'} opgeslagen op dit apparaat.
+    <>
+      <section className="hero">
+        <Landscape />
+        <div className="relative">
+          <div className="kicker">
+            <i />
+            Aansluitingen aanleveren
+          </div>
+          <h1>Jouw energiedossier</h1>
+          <p>
+            Verzamel je aansluitgegevens voor Impact Energy. Upload je
+            documenten of voeg zelf een aansluiting toe.
           </p>
-          <button
-            type="button"
-            onClick={handleReset}
-            className="rounded-full border border-red-200 px-4 py-2 text-xs font-semibold text-red-600 transition hover:border-red-300 focus:outline-none focus:ring-2 focus:ring-red-300"
-          >
-            Reset alle gegevens op dit apparaat
-          </button>
+          <div className="flex gap-3 flex-wrap">
+            <Link className="btn-primary" to="/upload">
+              <CloudUpload size={20} />
+              Upload documenten
+            </Link>
+            <Link className="btn-secondary" to="/connections/new">
+              <PenLine size={17} />
+              {resume ? 'Concept hervatten' : 'Handmatig toevoegen'}
+            </Link>
+          </div>
         </div>
       </section>
-    </div>
+      <div className="section-title">
+        <h2>Je dossier in 3 stappen</h2>
+        <Link to="/connections" className="textlink">
+          {total} {total === 1 ? 'aansluiting' : 'aansluitingen'}{' '}
+          <ChevronRight size={17} />
+        </Link>
+      </div>
+      <div className="steps">
+        {steps.map(([Icon, title, desc, path, tone], idx) => (
+          <Link key={title} className={'step ' + tone} to={path}>
+            <span className="tile">
+              <Icon size={24} />
+            </span>
+            <div>
+              <small>
+                {idx < current ? (
+                  <>
+                    <Check size={14} />
+                    Voltooid
+                  </>
+                ) : (
+                  'Stap ' + (idx + 1)
+                )}
+              </small>
+              <h3>{title}</h3>
+              <p>{desc}</p>
+            </div>
+            <ArrowRight className="go" size={20} />
+          </Link>
+        ))}
+      </div>
+      {!demoMode && (
+        <div className="trial">
+          <BookOpen size={22} />
+          <div>
+            <strong>Eerst even rondkijken?</strong>{' '}
+            <span>Probeer de app met voorbeeldgegevens.</span>
+          </div>
+          <button onClick={startDemo} className="textlink">
+            Open voorbeeld <ArrowRight size={16} />
+          </button>
+        </div>
+      )}
+      <div className="flex justify-end">
+        <button className="quiet" onClick={clear}>
+          <RotateCcw size={14} />
+          Gegevens wissen
+        </button>
+      </div>
+    </>
   )
 }

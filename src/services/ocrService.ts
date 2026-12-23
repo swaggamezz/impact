@@ -25,18 +25,14 @@ let workerConfigured = false
 
 const getWorker = async () => {
   if (!workerPromise) {
-    workerPromise = Tesseract.createWorker(
-      OCR_LANGS,
-      Tesseract.OEM.LSTM_ONLY,
-      {
-        langPath: OCR_LANG_PATH,
-        logger: (message) => {
-          if (activeLogger) {
-            activeLogger(message)
-          }
-        },
+    workerPromise = Tesseract.createWorker(OCR_LANGS, Tesseract.OEM.LSTM_ONLY, {
+      langPath: OCR_LANG_PATH,
+      logger: (message) => {
+        if (activeLogger) {
+          activeLogger(message)
+        }
       },
-    )
+    })
   }
   const worker = await workerPromise
   if (!workerConfigured) {
@@ -47,7 +43,10 @@ const getWorker = async () => {
 }
 
 const renderPdfPage = async (page: PDFPageProxy, scale = 2) => {
-  const viewport = page.getViewport({ scale })
+  const base = page.getViewport({ scale: 1 })
+  const viewport = page.getViewport({
+    scale: Math.min(scale, 2000 / Math.max(base.width, base.height)),
+  })
   const canvas = document.createElement('canvas')
   const context = canvas.getContext('2d')
   if (!context) {
@@ -68,13 +67,21 @@ export const renderPdfFileToImageDataUrls = async (
   const buffer = await file.arrayBuffer()
   const loadingTask = getDocument({ data: buffer })
   const pdf = await loadingTask.promise
-  const pages: string[] = []
-  for (let pageIndex = 1; pageIndex <= pdf.numPages; pageIndex += 1) {
-    const page = await pdf.getPage(pageIndex)
-    const canvas = await renderPdfPage(page, scale)
-    pages.push(canvas.toDataURL('image/jpeg', quality))
+  try {
+    if (pdf.numPages > 20) throw new Error('pages')
+    const pages: string[] = []
+    for (let pageIndex = 1; pageIndex <= pdf.numPages; pageIndex += 1) {
+      const page = await pdf.getPage(pageIndex)
+      const canvas = await renderPdfPage(page, scale)
+      pages.push(canvas.toDataURL('image/jpeg', quality))
+      canvas.width = canvas.height = 0
+      if (pages.reduce((n, page) => n + page.length, 0) > 4200000)
+        throw new Error('AI-413')
+    }
+    return pages
+  } finally {
+    await loadingTask.destroy()
   }
-  return pages
 }
 
 const fitWithinMaxDimension = (width: number, height: number) => {
@@ -113,7 +120,9 @@ const preprocessImage = async (image: Tesseract.ImageLike) => {
   if (image instanceof Blob && typeof createImageBitmap === 'function') {
     let bitmap: ImageBitmap | null = null
     try {
-      bitmap = await createImageBitmap(image, { imageOrientation: 'from-image' })
+      bitmap = await createImageBitmap(image, {
+        imageOrientation: 'from-image',
+      })
       return preprocessCanvas(bitmap, bitmap.width, bitmap.height)
     } catch {
       return image

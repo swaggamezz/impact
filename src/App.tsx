@@ -1,27 +1,43 @@
-import { Routes, Route } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
-import { ConnectionDetailPage } from './pages/ConnectionDetailPage'
-import { ExportPage } from './pages/ExportPage'
+const ConnectionDetailPage = lazy(() =>
+  import('./pages/ConnectionDetailPage').then((m) => ({
+    default: m.ConnectionDetailPage,
+  })),
+)
+const ExportPage = lazy(() =>
+  import('./pages/ExportPage').then((m) => ({ default: m.ExportPage })),
+)
 import { HomePage } from './pages/HomePage'
-import { OcrPreviewPage } from './pages/OcrPreviewPage'
 import { OverviewPage } from './pages/OverviewPage'
-import { ReviewPage } from './pages/ReviewPage'
-import { UploadPage } from './pages/UploadPage'
+const ReviewPage = lazy(() =>
+  import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage })),
+)
+const UploadPage = lazy(() =>
+  import('./pages/UploadPage').then((m) => ({ default: m.UploadPage })),
+)
 
 function App() {
   return (
     <AppShell>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/upload" element={<UploadPage />} />
-        <Route path="/ocr-preview" element={<OcrPreviewPage />} />
-        <Route path="/controle" element={<ReviewPage />} />
-        <Route path="/connections" element={<OverviewPage />} />
-        <Route path="/connections/:id" element={<ConnectionDetailPage />} />
-        <Route path="/export" element={<ExportPage />} />
-        <Route path="/overzicht" element={<OverviewPage />} />
-        <Route path="/aansluiting/:id" element={<ConnectionDetailPage />} />
-      </Routes>
+      <Suspense fallback={<p role="status">Even laden…</p>}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/upload" element={<UploadPage />} />
+          <Route
+            path="/ocr-preview"
+            element={<Navigate to="/upload" replace />}
+          />
+          <Route path="/controle" element={<ReviewPage />} />
+          <Route path="/connections" element={<OverviewPage />} />
+          <Route path="/connections/:id" element={<ConnectionDetailPage />} />
+          <Route path="/export" element={<ExportPage />} />
+          <Route path="/overzicht" element={<OverviewPage />} />
+          <Route path="/aansluiting/:id" element={<ConnectionDetailPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
     </AppShell>
   )
 }

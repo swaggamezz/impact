@@ -10,18 +10,12 @@ export const buildKvkPatch = (
 ): Partial<ConnectionDraft> => {
   const patch: Partial<ConnectionDraft> = {
     kvkNumber: profile.kvkNumber,
-    invoiceSameAsDelivery: false,
+    kvkChecked: true,
   }
 
   const name = profile.legalName || profile.tradeName
   if (name) {
     patch.tenaamstelling = name
-  }
-  if (profile.legalName) {
-    patch.legalName = profile.legalName
-  }
-  if (profile.tradeName || profile.tradeNames?.length) {
-    patch.tradeName = profile.tradeName ?? profile.tradeNames?.[0]
   }
   if (profile.legalForm) {
     patch.legalForm = profile.legalForm
@@ -44,16 +38,15 @@ export const buildKvkPatch = (
   }
 
   const address = pickInvoiceAddress(profile)
-  if (address?.street) patch.invoiceStreet = address.street
-  if (address?.houseNumber) {
-    patch.invoiceHouseNumber = address.houseNumber
-  }
-  if (address?.addition) {
-    patch.invoiceHouseNumberAddition = address.addition
-  }
-  if (address?.postcode) patch.invoicePostcode = address.postcode
-  if (address?.city) patch.invoiceCity = address.city
-
+  if (address)
+    Object.assign(patch, {
+      invoiceSameAsDelivery: false,
+      invoiceStreet: address.street,
+      invoiceHouseNumber: address.houseNumber,
+      invoiceHouseNumberAddition: address.addition ?? '',
+      invoicePostcode: address.postcode,
+      invoiceCity: address.city,
+    })
   return patch
 }
 

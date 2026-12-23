@@ -1,15 +1,26 @@
 import type { ConnectionDraft } from '../models/connection'
-import { TELEMETRY_CODE_UNKNOWN, createDraftConnection } from '../models/connection'
+import {
+  TELEMETRY_CODE_UNKNOWN,
+  createDraftConnection,
+} from '../models/connection'
 
+export const demoMode =
+  typeof sessionStorage !== 'undefined' &&
+  sessionStorage.getItem('impact.demo') === '1'
 const DB_NAME = 'impact-energy'
 const DB_VERSION = 1
 const STORE_CONNECTIONS = 'connections'
-const FALLBACK_KEY = 'impact-energy.connections'
+const FALLBACK_KEY = demoMode
+  ? 'impact.demo.records'
+  : 'impact-energy.connections'
+const localStore = () => (demoMode ? sessionStorage : localStorage)
 
 export type StorageMode = 'indexeddb' | 'localstorage'
 
 const canUseIndexedDb = () =>
-  typeof indexedDB !== 'undefined' && typeof indexedDB.open === 'function'
+  !demoMode &&
+  typeof indexedDB !== 'undefined' &&
+  typeof indexedDB.open === 'function'
 
 const requestToPromise = <T>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
@@ -43,7 +54,7 @@ const openDb = () =>
 
 const readLocalStorage = (): ConnectionDraft[] => {
   try {
-    const raw = localStorage.getItem(FALLBACK_KEY)
+    const raw = localStore().getItem(FALLBACK_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw) as ConnectionDraft[]
     return Array.isArray(parsed) ? parsed : []
@@ -53,11 +64,15 @@ const readLocalStorage = (): ConnectionDraft[] => {
 }
 
 const writeLocalStorage = (connections: ConnectionDraft[]) => {
-  localStorage.setItem(FALLBACK_KEY, JSON.stringify(connections))
+  localStore().setItem(FALLBACK_KEY, JSON.stringify(connections))
 }
 
 const toStringValue = (value: unknown) =>
-  typeof value === 'string' ? value : value === undefined || value === null ? undefined : String(value)
+  typeof value === 'string'
+    ? value
+    : value === undefined || value === null
+      ? undefined
+      : String(value)
 
 const normalizeLegacyTelemetryType = (value?: string) => {
   if (!value) return value
@@ -105,7 +120,17 @@ const normalizeCompanyActive = (value?: string) => {
   if (['active', 'actief', 'ja', 'true', '1'].includes(normalized)) {
     return 'active'
   }
-  if (['inactive', 'inactief', 'nee', 'false', '0', 'closed', 'gesloten'].includes(normalized)) {
+  if (
+    [
+      'inactive',
+      'inactief',
+      'nee',
+      'false',
+      '0',
+      'closed',
+      'gesloten',
+    ].includes(normalized)
+  ) {
     return 'inactive'
   }
   if (['unknown', 'onbekend', 'nvt', 'n.v.t.'].includes(normalized)) {
@@ -124,26 +149,6 @@ const migrateConnection = (raw: ConnectionDraft): ConnectionDraft => {
     toStringValue(data.customerName)
   if (legacyTenaamstelling && !next.tenaamstelling) {
     next.tenaamstelling = legacyTenaamstelling
-  }
-
-  const legacyLegalName =
-    toStringValue(data.legalName) ??
-    toStringValue(data.juridischeNaam) ??
-    toStringValue(data.statutaireNaam)
-  if (legacyLegalName && !next.legalName) {
-    next.legalName = legacyLegalName
-  }
-
-  const legacyTradeName =
-    toStringValue(data.tradeName) ??
-    toStringValue(data.handelsnaam) ??
-    toStringValue(data.trade_name)
-  if (legacyTradeName && !next.tradeName) {
-    next.tradeName = legacyTradeName
-  }
-
-  if (!next.legalName && next.tenaamstelling) {
-    next.legalName = next.tenaamstelling
   }
 
   const legacyCompanyActive =
@@ -204,14 +209,14 @@ const migrateConnection = (raw: ConnectionDraft): ConnectionDraft => {
   const legacyStreet =
     toStringValue(data.deliveryStreet) ?? toStringValue(data.street)
   const legacyHouseNumber =
-    toStringValue(data.deliveryHouseNumber) ??
-    toStringValue(data.houseNumber)
+    toStringValue(data.deliveryHouseNumber) ?? toStringValue(data.houseNumber)
   const legacyHouseAddition =
     toStringValue(data.deliveryHouseNumberAddition) ??
     toStringValue(data.houseNumberAddition)
   const legacyPostcode =
     toStringValue(data.deliveryPostcode) ?? toStringValue(data.postcode)
-  const legacyCity = toStringValue(data.deliveryCity) ?? toStringValue(data.city)
+  const legacyCity =
+    toStringValue(data.deliveryCity) ?? toStringValue(data.city)
 
   if (legacyStreet && !next.deliveryStreet) next.deliveryStreet = legacyStreet
   if (legacyHouseNumber && !next.deliveryHouseNumber) {
@@ -281,7 +286,8 @@ const migrateConnection = (raw: ConnectionDraft): ConnectionDraft => {
   }
   next.iban = normalizeIban(next.iban) ?? ''
 
-  delete (next as Record<string, unknown>).telemetry
+  for (const key of ['telemetry', 'legalName', 'tradeName', 'rsin'])
+    delete (next as Record<string, unknown>)[key]
 
   return next
 }
@@ -351,60 +357,26 @@ export const saveConnection = async (connection: ConnectionDraft) => {
     return
   }
 
-  try {
-    await withStore('readwrite', (store) =>
-      requestToPromise(store.put(normalized)),
-    )
-  } catch {
-    const connections = readLocalStorage()
-    const next = connections.filter((item) => item.id !== normalized.id)
-    writeLocalStorage([...next, normalized])
-  }
+  await withStore('readwrite', (store) =>
+    requestToPromise(store.put(normalized)),
+  )
 }
 
 export const saveConnections = async (connections: ConnectionDraft[]) => {
   const normalized = migrateConnections(connections)
   if (!canUseIndexedDb()) {
-    writeLocalStorage(normalized)
+    const ids = new Set(normalized.map((item) => item.id))
+    writeLocalStorage([
+      ...readLocalStorage().filter((item) => !ids.has(item.id)),
+      ...normalized,
+    ])
     return
   }
 
-  try {
-    await withStore('readwrite', async (store) => {
-      await Promise.all(
-        normalized.map((connection) =>
-          requestToPromise(store.put(connection)),
-        ),
-      )
-      return undefined
-    })
-  } catch {
-    writeLocalStorage(normalized)
-  }
+  await withStore('readwrite', (store) =>
+    Promise.all(normalized.map((item) => requestToPromise(store.put(item)))),
+  )
 }
-
-export const setConnections = async (connections: ConnectionDraft[]) => {
-  const normalized = migrateConnections(connections)
-  if (!canUseIndexedDb()) {
-    writeLocalStorage(normalized)
-    return
-  }
-
-  try {
-    await withStore('readwrite', async (store) => {
-      await requestToPromise(store.clear())
-      await Promise.all(
-        normalized.map((connection) =>
-          requestToPromise(store.put(connection)),
-        ),
-      )
-      return undefined
-    })
-  } catch {
-    writeLocalStorage(normalized)
-  }
-}
-
 export const deleteConnection = async (id: string) => {
   if (!canUseIndexedDb()) {
     const connections = readLocalStorage()
@@ -412,27 +384,18 @@ export const deleteConnection = async (id: string) => {
     return
   }
 
-  try {
-    await withStore('readwrite', (store) =>
-      requestToPromise(store.delete(id)),
-    )
-  } catch {
-    const connections = readLocalStorage()
-    writeLocalStorage(connections.filter((item) => item.id !== id))
-  }
+  await withStore('readwrite', (store) => requestToPromise(store.delete(id)))
 }
 
 export const clearAllConnections = async () => {
+  localStore().removeItem(FALLBACK_KEY)
   if (!canUseIndexedDb()) {
-    localStorage.removeItem(FALLBACK_KEY)
     return
   }
 
   try {
-    await withStore('readwrite', (store) =>
-      requestToPromise(store.clear()),
-    )
+    await withStore('readwrite', (store) => requestToPromise(store.clear()))
   } catch {
-    localStorage.removeItem(FALLBACK_KEY)
+    throw new Error('Wissen is niet gelukt.')
   }
 }

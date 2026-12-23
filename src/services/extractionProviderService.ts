@@ -10,6 +10,7 @@ export type ExtractionProvider = 'localOCR' | 'aiExtract'
 export type ExtractionStage = 'reading' | 'ocr' | 'extracting' | 'done'
 
 export interface ExtractionOptions {
+  signal?: AbortSignal
   source: ConnectionSource
   allowMultiple: boolean
   splitMode?: 'auto' | 'none'
@@ -42,7 +43,8 @@ const normalizeConnections = (value: unknown) => {
 }
 
 const getAiEndpoint = () =>
-  (import.meta.env.VITE_AI_EXTRACT_ENDPOINT as string | undefined) ?? '/api/extract'
+  (import.meta.env.VITE_AI_EXTRACT_ENDPOINT as string | undefined) ??
+  '/api/extract'
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => window.setTimeout(resolve, ms))
@@ -51,7 +53,7 @@ export const getExtractionProvider = (): ExtractionProvider => {
   const configured = import.meta.env.VITE_EXTRACT_PROVIDER as
     | ExtractionProvider
     | undefined
-  return configured === 'aiExtract' ? 'aiExtract' : 'localOCR'
+  return configured === 'localOCR' ? 'localOCR' : 'aiExtract'
 }
 
 const emitProgress = (
@@ -74,7 +76,8 @@ const fileToDataUrl = (file: File) =>
         reject(new Error('Kon bestand niet omzetten naar data-url'))
       }
     }
-    reader.onerror = () => reject(reader.error ?? new Error('Bestand lezen mislukt'))
+    reader.onerror = () =>
+      reject(reader.error ?? new Error('Bestand lezen mislukt'))
     reader.readAsDataURL(file)
   })
 
@@ -119,16 +122,15 @@ const parseAiResponse = (data: unknown) => {
     return { connections: [], warning: undefined as string | undefined }
   }
   const record = data as Record<string, unknown>
-  const connections = normalizeConnections(record.connections ?? record.connection)
+  const connections = normalizeConnections(
+    record.connections ?? record.connection,
+  )
   const warning =
     typeof record.warning === 'string' ? record.warning : undefined
   return { connections, warning }
 }
 
-const extractFromTextLocally = (
-  text: string,
-  options: ExtractionOptions,
-) =>
+const extractFromTextLocally = (text: string, options: ExtractionOptions) =>
   extractConnectionsFromText(text, {
     source: options.source,
     allowMultiple: options.allowMultiple,
@@ -181,10 +183,7 @@ const callAiEndpoint = async (payload: Record<string, unknown>) => {
     throw new Error('AI endpoint ontbreekt')
   }
 
-  const shouldDebug =
-    (import.meta.env.VITE_DEBUG_AI as string | undefined) === 'true' ||
-    import.meta.env.DEV === true
-
+  const { signal, ...options } = payload.options as ExtractionOptions
   const maxAttempts = 3
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const response = await fetch(endpoint, {
@@ -192,35 +191,34 @@ const callAiEndpoint = async (payload: Record<string, unknown>) => {
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(payload),
+      signal,
+      body: JSON.stringify({ ...payload, options }),
     })
 
     if (response.ok) {
       const data = await response.json()
-      if (shouldDebug) {
-        // eslint-disable-next-line no-console
-        console.log('AI extract response', data)
-      }
       return data
     }
 
-    const details = await response.text()
     const isRetryable =
-      response.status === 429 || response.status === 502 || response.status === 503
+      response.status === 429 ||
+      response.status === 502 ||
+      response.status === 503
 
     if (isRetryable && attempt < maxAttempts) {
       const retryAfterHeader = response.headers.get('retry-after')
-      const retryAfterSeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN
-      const delayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
-        ? retryAfterSeconds * 1000
-        : attempt * 1200
+      const retryAfterSeconds = retryAfterHeader
+        ? Number(retryAfterHeader)
+        : NaN
+      const delayMs =
+        Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+          ? retryAfterSeconds * 1000
+          : attempt * 1200
       await sleep(delayMs)
       continue
     }
 
-    throw new Error(
-      `AI extract HTTP ${response.status}${details ? ` - ${details.slice(0, 220)}` : ''}`,
-    )
+    throw new Error('AI-' + response.status)
   }
 
   throw new Error('AI extract mislukt na meerdere pogingen')

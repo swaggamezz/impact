@@ -36,7 +36,9 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
   const [results, setResults] = useState<KvkSearchItem[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [selectedProfile, setSelectedProfile] = useState<KvkProfile | null>(null)
+  const [selectedProfile, setSelectedProfile] = useState<KvkProfile | null>(
+    null,
+  )
   const [profileError, setProfileError] = useState<string | null>(null)
   const [profileLoading, setProfileLoading] = useState(false)
   const [successHint, setSuccessHint] = useState<string | null>(null)
@@ -51,6 +53,7 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
 
     const trimmed = query.trim()
     if (!trimmed) {
+      setLoading(false)
       setResults([])
       setError(null)
       return
@@ -63,6 +66,7 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
 
     const controller = new AbortController()
     abortRef.current = controller
+    setResults([])
     setLoading(true)
     setError(null)
 
@@ -110,6 +114,8 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
   const handleApply = () => {
     if (!selectedProfile) return
     onApply(selectedProfile, primarySignatory)
+    setOpen(false)
+    setStep('search')
     setSuccessHint(
       'Gegevens automatisch ingevuld via KVK - je kunt dit aanpassen.',
     )
@@ -128,7 +134,7 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
             Afsluiter via KVK
           </h3>
           <p className="text-xs text-slate-600">
-            Zoek bedrijf en vul gegevens automatisch in.
+            Testversie met fictieve bedrijven.
           </p>
         </div>
         <button
@@ -145,6 +151,11 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
         </button>
       </div>
 
+      {!open && hintVisible && (
+        <p role="status" className="text-sm text-emerald-700 mt-2">
+          {successHint}
+        </p>
+      )}
       {open && (
         <div className="mt-4 space-y-4">
           {step === 'search' && (

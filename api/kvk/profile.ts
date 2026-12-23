@@ -193,7 +193,7 @@ const parseCompanyActive = (data: {
 const parseFullAddress = (value: string): KvkAddress | undefined => {
   const cleaned = value.trim()
   const match = cleaned.match(
-    /^(.+?)\s+(\d{1,6})\s*([A-Za-z0-9\-\/]*)?\s+(\d{4}\s?[A-Z]{2})\s+(.+)$/,
+    /^(.+?)\s+(\d{1,6})\s*([A-Za-z0-9/-]*)?\s+(\d{4}\s?[A-Z]{2})\s+(.+)$/,
   )
   if (!match) return undefined
   return {
@@ -284,6 +284,7 @@ export default async function handler(request: Request) {
       }
       _embedded?: {
         hoofdvestiging?: {
+          vestigingsnummer?: string
           adressen?: Array<{
             type?: string
             straatnaam?: string
@@ -351,7 +352,7 @@ export default async function handler(request: Request) {
               websites?: string[]
             }
           }
-          if (vestData.adressen?.length) {
+          if (vestData.adressen?.length && vestigingsNumber === data._embedded?.hoofdvestiging?.vestigingsnummer) {
             addresses = vestData.adressen
           }
           vestigingContact = vestData.communicatiegegevens
@@ -426,28 +427,13 @@ export default async function handler(request: Request) {
         }
       | undefined
 
-    const ownerCandidate = pickFirstString(
-      ownerAny?.naam,
-      ownerAny?.handelsnaam,
-      ownerAny?.statutaireNaam,
-    )
-
-    const ownerPersonName = formatPersonName(ownerAny?.naamPersoon)
-
-    const fallbackOwnerName =
-      ownerCandidate ??
-      ownerPersonName ??
-      data.statutaireNaam ??
-      data.naam ??
-      tradeNames[0] ??
-      ''
-
+    const fallbackOwnerName = formatPersonName(ownerAny?.naamPersoon) ?? ''
     const signatories =
       fallbackOwnerName.trim().length > 0
         ? [
             {
               name: fallbackOwnerName,
-              role: 'Eigenaar (KVK)',
+              role: 'Eigenaar (bevoegdheid controleren)',
             },
           ]
         : []

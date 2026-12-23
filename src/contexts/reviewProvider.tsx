@@ -1,34 +1,21 @@
+import {
+  ReviewContext,
+  type ReviewContextValue,
+  type PendingReport,
+  type PendingState,
+} from './reviewContext'
+import { demoMode } from '../services/storageService'
+import { createDraftConnection } from '../models/connection'
 import type { ReactNode } from 'react'
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ConnectionDraft } from '../models/connection'
 
-export type PendingReport = {
-  warnings: string[]
-  errors: string[]
-  bySource: {
-    photo: number
-    pdf: number
-    excel: number
-  }
+const STORAGE_KEY = demoMode ? 'impact.demo.pending' : 'impact-energy.pending'
+
+function identity(c: ConnectionDraft) {
+  const { id, createdAt, source } = createDraftConnection(c.source)
+  return { id, createdAt, source }
 }
-
-type PendingState = {
-  connections: ConnectionDraft[]
-  report: PendingReport | null
-}
-
-interface ReviewContextValue extends PendingState {
-  setPendingConnections: (
-    connections:
-      | ConnectionDraft[]
-      | ((prev: ConnectionDraft[]) => ConnectionDraft[]),
-  ) => void
-  setPendingReport: (report: PendingReport | null) => void
-  clearPending: () => void
-}
-
-const STORAGE_KEY = 'impact-energy.pending'
-
 const readStorage = (): PendingState => {
   if (typeof sessionStorage === 'undefined') {
     return { connections: [], report: null }
@@ -38,7 +25,9 @@ const readStorage = (): PendingState => {
     if (!raw) return { connections: [], report: null }
     const parsed = JSON.parse(raw) as PendingState
     return {
-      connections: Array.isArray(parsed.connections) ? parsed.connections : [],
+      connections: Array.isArray(parsed.connections)
+        ? parsed.connections.map((c) => (c.id ? c : { ...c, ...identity(c) }))
+        : [],
       report: parsed.report ?? null,
     }
   } catch {
@@ -48,13 +37,15 @@ const readStorage = (): PendingState => {
 
 const writeStorage = (state: PendingState) => {
   if (typeof sessionStorage === 'undefined') return
-  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  try {
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  } catch {
+    sessionStorage.removeItem(STORAGE_KEY)
+  }
 }
 
-const ReviewContext = createContext<ReviewContextValue | undefined>(undefined)
-
 export const ReviewProvider = ({ children }: { children: ReactNode }) => {
-  const initial = readStorage()
+  const [initial] = useState(readStorage)
   const [connections, setConnections] = useState<ConnectionDraft[]>(
     initial.connections,
   )
@@ -68,7 +59,7 @@ export const ReviewProvider = ({ children }: { children: ReactNode }) => {
     () => ({
       connections,
       report,
-      setPendingConnections: (next) => setConnections(next),
+      setPendingConnections: setConnections,
       setPendingReport: (next) => setReport(next),
       clearPending: () => {
         setConnections([])
@@ -81,13 +72,7 @@ export const ReviewProvider = ({ children }: { children: ReactNode }) => {
     [connections, report],
   )
 
-  return <ReviewContext.Provider value={value}>{children}</ReviewContext.Provider>
-}
-
-export const useReview = () => {
-  const ctx = useContext(ReviewContext)
-  if (!ctx) {
-    throw new Error('useReview must be used within ReviewProvider')
-  }
-  return ctx
+  return (
+    <ReviewContext.Provider value={value}>{children}</ReviewContext.Provider>
+  )
 }

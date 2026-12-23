@@ -1,0 +1,10 @@
+{
+"name":"Impact Energy Energiedossier",
+"short_name":"Impact Energy",
+"start_url":"/",
+"display":"standalone",
+"theme_color":"#007666",
+"background_color":"#f5f8fa",
+"lang":"nl",
+"icons":[{"src":"/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/icon-512.png","sizes":"512x512","type":"image/png"}]
+}

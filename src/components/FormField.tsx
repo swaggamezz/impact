@@ -36,20 +36,20 @@ export const FormField = ({
       <div className="flex items-center gap-2">
         <label
           htmlFor={htmlFor}
-          className="text-xs font-semibold uppercase tracking-wide text-slate-500"
+          className="text-sm font-semibold text-slate-700"
         >
           {label}
           {required && <span className="text-red-500"> *</span>}
         </label>
-        {confidence && (
+        {confidence === 'laag' && !error && (
           <span
             className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${confidenceClass}`}
           >
-            {confidence}
+            Controleer
           </span>
         )}
         {helpText && (
-          <span className="relative inline-flex items-center justify-center group">
+          <span className="relative ml-auto inline-flex items-center justify-center group">
             <button
               type="button"
               aria-label={`Uitleg ${label}`}
@@ -57,7 +57,7 @@ export const FormField = ({
             >
               ?
             </button>
-            <span className="pointer-events-none absolute left-1/2 top-full z-10 mt-2 w-56 -translate-x-1/2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-normal text-slate-600 opacity-0 shadow-lg transition group-hover:opacity-100 group-focus-within:opacity-100">
+            <span className="pointer-events-none absolute right-0 top-full z-10 mt-2 w-48 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-normal text-slate-600 opacity-0 shadow-lg transition group-hover:opacity-100 group-focus-within:opacity-100">
               {helpText}
             </span>
           </span>

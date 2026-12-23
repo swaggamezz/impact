@@ -19,7 +19,16 @@ export const useConnections = () => {
   }, [])
 
   useEffect(() => {
-    void refresh()
+    let disposed = false
+    getAllConnections().then((data) => {
+      if (!disposed) {
+        setConnections(data)
+        setLoading(false)
+      }
+    })
+    return () => {
+      disposed = true
+    }
   }, [refresh])
 
   const save = useCallback(
