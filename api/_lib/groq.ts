@@ -17,6 +17,9 @@ const RULES = SYSTEM_PROMPT.split('\nUitvoer\n')[0]
 const OUTPUT = `Uitvoer
 Geef alleen JSON: {"customer":{...},"connections":[{...}],"warning":""}. Laat elk veld dat je niet vindt helemaal weg. Alle waarden zijn tekst, behalve page (getal) en uncertainFields (lijst met veldnamen).
 - Zet ALLE aansluitingen van het aangeleverde deel in connections, elk precies één keer. Dit kan een deel van een groter document zijn; staat er alleen klantinformatie in, vul dan alleen customer.
+- Een lege EAN-cel in een tabel betekent: geen aansluiting voor dat product. Verzin nooit een EAN.
+- Zet een meternummer alleen bij het product waar het bij hoort (stroom of gas). Weet je dat niet, laat het dan weg.
+- Vul KvK-nummer en IBAN van de klant altijd in als ze er staan, ook als ze maar één keer in een kop of regel voorkomen.
 - customer: tenaamstelling (klantnaam), legalName, tradeName, legalForm, kvkNumber, vatNumber, iban, authorizedSignatory, authorizedSignatoryRole, contactEmail, contactPhone, website, invoiceEmail, invoiceStreet, invoiceHouseNumber, invoiceHouseNumberAddition, invoicePostcode, invoiceCity, supplier (één naam van de energieleverancier, bijv. Eneco).
 - connections: eanCode (18 cijfers), product (${PRODUCTS.join('|')}), deliveryStreet, deliveryHouseNumber (alleen cijfers), deliveryHouseNumberAddition, deliveryPostcode, deliveryCity, gridOperator (netbeheerder), marketSegment (${SEGMENTS.join('|')}), meterNumber, telemetryCode, telemetryType (${TELEMETRY_TYPES.join('|')}), annualUsageNormal (met eenheid), annualUsageLow, notes, page, uncertainFields. Alleen als het afwijkt van customer ook: tenaamstelling, kvkNumber, iban, supplier.`
 

@@ -71,10 +71,23 @@ describe('extractInWindows', () => {
 
   it('leest een foute EAN op een scan opnieuw en laat hem gemarkeerd', async () => {
     const wrong = `${ean(1).slice(0, 17)}${(Number(ean(1)[17]) + 1) % 10}`
-    mockAi(({ hint }) => result({ connections: [{ eanCode: hint.includes('verkeerd gelezen') ? ean(1) : wrong }] }))
+    mockAi(({ hint }) => result({ connections: [{ eanCode: hint.includes('cijfer voor cijfer') ? ean(1) : wrong }] }))
     const { connections } = await extractInWindows([{ page: 1, image: () => ['data:'] }], options)
     expect(connections[0].eanCode).toBe(ean(1))
     expect(connections[0].uncertainFields).toContain('eanCode')
+  })
+
+  it('markeert op een scan wat bij de tweede lezing anders is', async () => {
+    mockAi(({ hint }) =>
+      result({
+        connections: hint.includes('cijfer voor cijfer')
+          ? [{ eanCode: ean(1), deliveryCity: 'Goes' }]
+          : [{ eanCode: ean(1), deliveryCity: 'Goirle' }, { eanCode: ean(2) }],
+      }),
+    )
+    const { connections } = await extractInWindows([{ page: 1, image: () => ['data:'] }], options)
+    expect(connections[0].uncertainFields).toEqual(['deliveryCity'])
+    expect(connections[1].uncertainFields).toEqual(['eanCode'])
   })
 })
 

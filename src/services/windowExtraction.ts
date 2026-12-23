@@ -183,12 +183,34 @@ const editDistance = (a: string, b: string) => {
   return row[b.length]
 }
 
+const SCAN_HINT =
+  'Lees elke EAN-code cijfer voor cijfer; elke code heeft precies 18 cijfers. Is een cel leeg, dan is er geen EAN en dus geen aansluiting.'
+const COMPARED_FIELDS = [
+  ...DELIVERY_FIELDS, 'product', 'gridOperator', 'meterNumber', 'annualUsageNormal', 'annualUsageLow',
+] as const
+
+const eanOf = (raw: RawRecord) => str(raw.eanCode).replace(/\D/g, '')
+const markUncertain = (raw: RawRecord, fields: readonly string[]) => {
+  const current = Array.isArray(raw.uncertainFields) ? raw.uncertainFields : []
+  raw.uncertainFields = [...new Set([...current, ...fields])]
+}
+
+/** Stroom en gas hebben nooit dezelfde meter; dan is het nummer bij een van de twee fout. */
+const flagSharedMeters = (connections: RawRecord[]) => {
+  for (const raw of connections) {
+    const meter = compact(str(raw.meterNumber))
+    const shared = connections.some(
+      (other) => meter && compact(str(other.meterNumber)) === meter && str(other.product) !== str(raw.product),
+    )
+    if (shared) markUncertain(raw, ['meterNumber'])
+  }
+}
+
 /**
  * Het model verschrijft zich soms bij lange cijferreeksen. Staat er precies één
  * nog niet gebruikte EAN in de tekst die er vrijwel gelijk aan is, dan is het die.
  */
 const repairEans = (connections: RawRecord[], textEans: string[]) => {
-  const eanOf = (raw: RawRecord) => str(raw.eanCode).replace(/\D/g, '')
   const free = new Set(textEans)
   for (const raw of connections) free.delete(eanOf(raw))
   for (const raw of connections) {
@@ -209,6 +231,7 @@ export const extractInWindows = async (
   options: AiOptions,
 ): Promise<{ connections: ConnectionDraft[]; warnings: string[] }> => {
   const windows = buildWindows(pages)
+  const hasScans = windows.some((window) => window[0].image)
   const answers: Array<{ data: RawRecord; window: Window }> = []
   const warnings: string[] = []
   const collect = async (window: Window, hint?: string) => {
@@ -216,13 +239,14 @@ export const extractInWindows = async (
     const list = eans.length ? `EAN-codes in dit deel, neem ze exact zo over: ${eans.join(', ')}.` : ''
     for (const data of await readWindow(window, options, hint ?? list)) {
       repairEans(records(data.connections), eans)
+      flagSharedMeters(records(data.connections))
       answers.push({ data, window })
     }
   }
 
   for (const [index, window] of windows.entries()) {
     options.onProgress?.(
-      (0.9 * index) / windows.length,
+      ((hasScans ? 0.5 : 0.9) * index) / windows.length,
       windows.length > 1 ? `Deel ${index + 1} van ${windows.length} lezen` : 'AI leest het document',
     )
     await collect(window)
@@ -231,33 +255,54 @@ export const extractInWindows = async (
   const foundEans = () =>
     new Set(answers.flatMap(({ data }) => records(data.connections).map((raw) => compact(str(raw.eanCode)))))
 
-  // Tweede ronde: wat in de tekst staat maar ontbreekt, of bij een scan niet kan kloppen.
-  options.onProgress?.(0.9, 'EAN-codes controleren')
-  for (const window of windows) {
-    const found = foundEans()
-    if (window[0].image) {
-      const own = answers.filter((answer) => answer.window === window)
-      const wrong = own
-        .flatMap(({ data }) => records(data.connections))
-        .filter((raw) => str(raw.eanCode) && !hasValidEanChecksum(compact(str(raw.eanCode))))
-      if (wrong.length === 0) continue
-      const retries = await readWindow(
-        window,
-        options,
-        'De EAN-codes zijn eerder verkeerd gelezen: elke code heeft precies 18 cijfers. Lees ze cijfer voor cijfer en tel ze na.',
-        true,
-      )
-      const fresh = retries
-        .flatMap((data) => records(data.connections))
-        .map((raw) => compact(str(raw.eanCode)))
-        .filter((ean) => hasValidEanChecksum(ean) && !found.has(ean))
-      repairEans(wrong, [...new Set(fresh)])
-      // Op een scan is er geen tekst om mee te vergelijken, dus een mens moet dit nakijken.
-      for (const raw of wrong) {
-        raw.uncertainFields = [...(Array.isArray(raw.uncertainFields) ? raw.uncertainFields : []), 'eanCode']
+  // Bij een scan is er geen tekst om mee te vergelijken en kan het model iets verzinnen.
+  // Daarom lezen we ingezoomd nog een keer; wat verschilt moet een mens nakijken.
+  const rereadScan = async (window: Window) => {
+    const first = answers
+      .filter((answer) => answer.window === window)
+      .flatMap(({ data }) => records(data.connections))
+    if (first.length === 0) return
+    const second = (await readWindow(window, options, SCAN_HINT, true)).flatMap((data) =>
+      records(data.connections),
+    )
+    const wrong = first.filter((raw) => eanOf(raw) && !hasValidEanChecksum(eanOf(raw)))
+    const known = new Set(first.map(eanOf))
+    const fresh = second.map(eanOf).filter((ean) => hasValidEanChecksum(ean) && !known.has(ean))
+    repairEans(wrong, [...new Set(fresh)])
+    for (const raw of wrong) markUncertain(raw, ['eanCode'])
+
+    for (const raw of first) {
+      const ean = eanOf(raw)
+      if (!ean) continue
+      const other = second.find((item) => eanOf(item) === ean)
+      if (!other) {
+        markUncertain(raw, ['eanCode'])
+        continue
       }
+      markUncertain(
+        raw,
+        COMPARED_FIELDS.filter(
+          (field) => str(raw[field]) && str(other[field]) && compact(str(raw[field])) !== compact(str(other[field])),
+        ),
+      )
+    }
+    const repaired = new Set(first.map(eanOf))
+    const extra = second.filter((raw) => hasValidEanChecksum(eanOf(raw)) && !repaired.has(eanOf(raw)))
+    for (const raw of extra) markUncertain(raw, ['eanCode'])
+    if (extra.length > 0) answers.push({ data: { customer: {}, connections: extra }, window })
+  }
+
+  // Tweede ronde: scans opnieuw lezen en navragen wat wel in de tekst staat maar ontbreekt.
+  for (const [index, window] of windows.entries()) {
+    options.onProgress?.(
+      hasScans ? 0.5 + (0.45 * index) / windows.length : 0.9,
+      hasScans ? `Controle: deel ${index + 1} van ${windows.length} nog een keer lezen` : 'Gegevens controleren',
+    )
+    if (window[0].image) {
+      await rereadScan(window)
       continue
     }
+    const found = foundEans()
     const missing = findReliableEanCodes(textOf(window)).filter((ean) => !found.has(ean))
     if (missing.length === 0) continue
     await collect(
