@@ -46,8 +46,19 @@ const getAiEndpoint = () =>
   (import.meta.env.VITE_AI_EXTRACT_ENDPOINT as string | undefined) ??
   '/api/extract'
 
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => window.setTimeout(resolve, ms))
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    signal?.throwIfAborted()
+    const abort = () => {
+      window.clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', abort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', abort, { once: true })
+  })
 
 export const getExtractionProvider = (): ExtractionProvider => {
   const configured = import.meta.env.VITE_EXTRACT_PROVIDER as
@@ -214,7 +225,7 @@ const callAiEndpoint = async (payload: Record<string, unknown>) => {
         Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
           ? retryAfterSeconds * 1000
           : attempt * 1200
-      await sleep(delayMs)
+      await sleep(Math.min(delayMs, 60_000), signal)
       continue
     }
 
