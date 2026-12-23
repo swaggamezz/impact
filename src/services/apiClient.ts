@@ -1,5 +1,7 @@
 const ACCESS_CODE_KEY = 'impact-energy.access-code'
 const MAX_ATTEMPTS = 5
+// Een minuutlimiet gaat vanzelf voorbij; daar mag het wachten langer duren.
+const MAX_RATE_LIMIT_ATTEMPTS = 10
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504, 529])
 
 export class ApiError extends Error {
@@ -105,7 +107,8 @@ export const withRetry = async <T>(
       if (isAbortError(error) || signal?.aborted) throw error
       const isNetworkError = error instanceof TypeError
       const retryable = isNetworkError || (error instanceof ApiError && error.retryable)
-      if (!retryable || attempt >= MAX_ATTEMPTS) {
+      const limited = error instanceof ApiError && error.code === 'rate_limit'
+      if (!retryable || attempt >= (limited ? MAX_RATE_LIMIT_ATTEMPTS : MAX_ATTEMPTS)) {
         throw isNetworkError
           ? new ApiError('Geen verbinding met de server.', { status: 0, code: 'network' })
           : error

@@ -88,14 +88,11 @@ export const runGroq = async (
     const details = (await response.text()).slice(0, 400)
     // Alleen status en code loggen: een foutdetail kan documentinhoud bevatten.
     const code = /"code"\s*:\s*"([a-z_]+)"/.exec(details)?.[1] ?? ''
-    console.error('Groq-fout', response.status, code, response.headers.get('retry-after') ?? '')
-    if (response.status === 429) {
-      // Een limietmelding bevat geen documentinhoud, wel het account-id.
-      console.error('Groq-limiet', details.replace(/org_\w+/g, 'org'), response.headers.get('server') ?? '')
-    }
+    console.error('Groq-fout', response.status, code, response.headers.get('retry-after') ?? '', /\((\w+)\): Limit \d+/.exec(details)?.[0] ?? '')
     if (response.status === 413) return tooLong()
     if (response.status === 429) {
-      const seconds = Number(response.headers.get('retry-after')) || 20
+      // Bij de antwoordlimiet (1000 tokens per minuut voor beeld) noemt Groq geen wachttijd.
+      const seconds = Number(response.headers.get('retry-after')) || 40
       if (seconds > MAX_WAIT_SECONDS) {
         return failure(429, 'daily_limit', `De gratis AI-limiet is op. Probeer het over ongeveer ${Math.ceil(seconds / 60)} minuten opnieuw.`)
       }

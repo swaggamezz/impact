@@ -234,6 +234,7 @@ export const extractInWindows = async (
   const hasScans = windows.some((window) => window[0].image)
   const answers: Array<{ data: RawRecord; window: Window }> = []
   const warnings: string[] = []
+  const slow = hasScans ? ' (scan met gratis AI: reken op enkele minuten per pagina)' : ''
   const collect = async (window: Window, hint?: string) => {
     const eans = findReliableEanCodes(textOf(window))
     const list = eans.length ? `EAN-codes in dit deel, neem ze exact zo over: ${eans.join(', ')}.` : ''
@@ -247,7 +248,7 @@ export const extractInWindows = async (
   for (const [index, window] of windows.entries()) {
     options.onProgress?.(
       ((hasScans ? 0.5 : 0.9) * index) / windows.length,
-      windows.length > 1 ? `Deel ${index + 1} van ${windows.length} lezen` : 'AI leest het document',
+      (windows.length > 1 ? `Deel ${index + 1} van ${windows.length} lezen` : 'AI leest het document') + slow,
     )
     await collect(window)
   }
@@ -307,7 +308,7 @@ export const extractInWindows = async (
   for (const [index, window] of windows.entries()) {
     options.onProgress?.(
       hasScans ? 0.5 + (0.45 * index) / windows.length : 0.9,
-      hasScans ? `Controle: deel ${index + 1} van ${windows.length} nog een keer lezen` : 'Gegevens controleren',
+      hasScans ? `Controle: deel ${index + 1} van ${windows.length} nog een keer lezen${slow}` : 'Gegevens controleren',
     )
     if (window[0].image) {
       await rereadScan(window)
