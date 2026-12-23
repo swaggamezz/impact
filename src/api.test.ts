@@ -34,4 +34,18 @@ describe('api-toegang', () => {
     expect((await post({}, 'fout')).status).toBe(401)
     expect((await post({ mode: 'document', parts: [{ fileId: '../x' }] })).status).toBe(400)
   })
+  it('gaat na vijf foute pincodes op slot, ook voor de goede', async () => {
+    vi.stubEnv('APP_ACCESS_CODE', '0203')
+    const open = async (code: string) =>
+      (
+        await session(
+          new Request('http://x/api/session', {
+            headers: { 'x-access-code': code, 'x-real-ip': '10.0.0.9' },
+          }),
+        )
+      ).json()
+    expect(await open('0203')).toMatchObject({ access: 'ok' })
+    for (let i = 0; i < 5; i += 1) expect(await open('1111')).toMatchObject({ access: 'invalid' })
+    expect(await open('0203')).toMatchObject({ access: 'blocked' })
+  })
 })

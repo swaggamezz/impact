@@ -1,177 +1,260 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { useConnections } from '../hooks/useConnections'
+import { Link, useLocation } from 'react-router-dom'
 import {
-  createCsvBlob,
-  createPdfBlob,
-  createXlsxBlob,
-  downloadBlob,
-} from '../services/exportService'
-import { validateConnection } from '../utils/validation'
-
-export const ExportPage = () => {
+  FileSpreadsheet,
+  FileText,
+  Table2,
+  Download,
+  Share2,
+  Mail,
+  ArrowRight,
+  CheckCircle2,
+} from 'lucide-react'
+import { useConnections } from '../hooks/useConnections'
+import { missing, splitDuplicates } from '../utils/dossier'
+import { validateConnectionWarnings } from '../utils/validation'
+import { demoMode } from '../services/storageService'
+const formats = [
+  ['xlsx', 'Excel', 'Voor beheer en nabewerking', FileSpreadsheet, 'mint'],
+  ['pdf', 'PDF', 'Leesbaar rapport per aansluiting', FileText, 'purple'],
+  ['csv', 'CSV', 'Voor import in andere systemen', Table2, 'blue'],
+] as const
+export function ExportPage() {
   const { connections, loading } = useConnections()
-  const incompleteCount = connections.filter(
-    (connection) => Object.keys(validateConnection(connection)).length > 0,
+  const ids = useLocation().state?.ids as string[] | undefined
+  const selected = ids
+    ? connections.filter((c) => ids.includes(c.id))
+    : connections
+  const [file, setFile] = useState<File>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const { unique, duplicates } = splitDuplicates(
+    [...selected].sort(
+      (a, b) =>
+        missing(a) - missing(b) || b.createdAt.localeCompare(a.createdAt),
+    ),
+  )
+  const incomplete = unique.filter(missing).length
+  const [completeOnly, setCompleteOnly] = useState(false)
+  const items = completeOnly ? unique.filter((c) => !missing(c)) : unique
+  const warnings = items.filter(
+    (c) => Object.keys(validateConnectionWarnings(c)).length,
   ).length
-  const hasData = connections.length > 0
-  const [exportMessage, setExportMessage] = useState<string | null>(null)
-  const [lastExport, setLastExport] = useState<{
-    blob: Blob
-    filename: string
-    mimeType: string
-  } | null>(null)
-  const hasShareSupport =
-    typeof navigator !== 'undefined' &&
-    typeof navigator.share === 'function' &&
-    typeof File !== 'undefined'
-
-  const shouldExport = () => {
-    if (incompleteCount === 0) return true
-    return window.confirm(
-      `${incompleteCount} aansluiting${
-        incompleteCount === 1 ? '' : 'en'
-      } ${incompleteCount === 1 ? 'is' : 'zijn'} nog incompleet. Toch exporteren?`,
+  const email =
+    file &&
+    'mailto:?subject=' +
+      encodeURIComponent('Aansluitgegevens voor Impact Energy') +
+      '&body=' +
+      encodeURIComponent(
+        'Beste Impact Energy,\n\nBijgaand stuur ik de gegevens van ' +
+          items.length +
+          (items.length === 1 ? ' aansluiting' : ' aansluitingen') +
+          '. Willen jullie de ontvangst bevestigen?\n\nMet vriendelijke groet,\n',
+      )
+  async function generate(format: (typeof formats)[number][0]) {
+    if (!items.length || busy) return
+    if (
+      incomplete &&
+      !completeOnly &&
+      !confirm(incomplete + ' incompleet. Toch exporteren?')
     )
-  }
-
-  const handleExport = (type: 'xlsx' | 'csv' | 'pdf') => {
-    if (!hasData) return
-    if (!shouldExport()) return
+      return
+    setBusy(true)
+    setError('')
+    setFile(undefined)
     try {
-      const exportMap = {
-        xlsx: {
-          filename: 'impact-energy-aansluitingen.xlsx',
-          mimeType:
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          blob: createXlsxBlob(connections),
-        },
-        csv: {
-          filename: 'impact-energy-aansluitingen.csv',
-          mimeType: 'text/csv;charset=utf-8;',
-          blob: createCsvBlob(connections),
-        },
-        pdf: {
-          filename: 'impact-energy-aansluitingen.pdf',
-          mimeType: 'application/pdf',
-          blob: createPdfBlob(connections),
-        },
-      } as const
-
-      const selected = exportMap[type]
-      downloadBlob(selected.blob, selected.filename)
-      setLastExport({
-        blob: selected.blob,
-        filename: selected.filename,
-        mimeType: selected.mimeType,
-      })
-      setExportMessage('Download gestart.')
+      const lib = await import('../services/exportService')
+      const blob = {
+        xlsx: lib.createXlsxBlob,
+        pdf: lib.createPdfBlob,
+        csv: lib.createCsvBlob,
+      }[format](items)
+      const name =
+        (demoMode ? 'voorbeeld-' : '') +
+        'impact-energy-' +
+        new Date().toISOString().slice(0, 10) +
+        '.' +
+        format
+      const result = new File([blob], name, { type: blob.type })
+      setFile(result)
+      lib.downloadBlob(result, name)
     } catch {
-      setExportMessage('Export mislukt. Probeer opnieuw.')
+      setError('Export mislukt. Probeer een ander formaat.')
+    } finally {
+      setBusy(false)
     }
   }
-
-  const handleShare = async () => {
-    if (!lastExport || !hasShareSupport) return
-    try {
-      const file = new File([lastExport.blob], lastExport.filename, {
-        type: lastExport.mimeType,
-      })
-      if (navigator.canShare && !navigator.canShare({ files: [file] })) {
-        setExportMessage('Delen wordt niet ondersteund op dit apparaat.')
-        return
-      }
-      await navigator.share({
-        title: 'Impact Energy export',
-        text: 'Aansluitingen export',
-        files: [file],
-      })
-      setExportMessage('Bestand gedeeld.')
-    } catch {
-      setExportMessage('Delen geannuleerd of niet gelukt.')
-    }
-  }
-
   return (
-    <div className="space-y-8">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-lg font-semibold">Export</h2>
-        <p className="mt-2 text-sm text-slate-600">
-          Exporteer de aansluitingen naar Excel, CSV of PDF.
-        </p>
-        {loading ? (
-          <p className="mt-4 text-sm text-slate-500">Gegevens laden...</p>
-        ) : !hasData ? (
-          <p className="mt-4 text-sm text-slate-500">
-            Nog geen aansluitingen beschikbaar.
+    <div className="max-w-4xl mx-auto">
+      <div className="toolbar">
+        <div>
+          <h1>Dossier exporteren</h1>
+          <p>
+            Download je bestand en stuur het naar je contactpersoon bij Impact
+            Energy.
           </p>
-        ) : (
-          <p className="mt-4 text-sm text-slate-600">
-            {connections.length} aansluiting
-            {connections.length === 1 ? '' : 'en'} klaar voor export.
-          </p>
-        )}
-        {incompleteCount > 0 && (
-          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            {incompleteCount} aansluiting
-            {incompleteCount === 1 ? '' : 'en'} incompleet. Export kan doorgaan
-            met waarschuwing.
-          </div>
-        )}
-        {exportMessage && (
-          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">
-            {exportMessage}
-          </div>
-        )}
-        <div className="mt-5 flex flex-wrap gap-3">
-          <button
-            type="button"
-            disabled={!hasData}
-            onClick={() => handleExport('xlsx')}
-            className="btn-primary disabled:cursor-not-allowed"
-          >
-            Export Excel
-          </button>
-          <button
-            type="button"
-            disabled={!hasData}
-            onClick={() => handleExport('csv')}
-            className="btn-secondary disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            Export CSV
-          </button>
-          <button
-            type="button"
-            disabled={!hasData}
-            onClick={() => handleExport('pdf')}
-            className="btn-secondary disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            Export PDF
-          </button>
-          {hasShareSupport && (
-            <button
-              type="button"
-              disabled={!lastExport}
-              onClick={handleShare}
-              className="btn-secondary disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              Deel laatste export
-            </button>
-          )}
         </div>
-      </section>
-
-      <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600 shadow-sm">
-        Controleer de aansluitingen voordat je exporteert.
-        <div className="mt-4">
-          <Link
-            to="/connections"
-            className="btn-secondary text-xs"
-          >
-            Naar overzicht
+      </div>
+      {loading ? (
+        <p>Laden…</p>
+      ) : !connections.length ? (
+        <div className="panel empty">
+          <h2>Je dossier is nog leeg</h2>
+          <p>Sla eerst een aansluiting op.</p>
+          <Link className="btn-primary w-fit mx-auto" to="/">
+            Terug naar start <ArrowRight size={18} />
           </Link>
         </div>
-      </section>
+      ) : (
+        <>
+          <section className="panel mb-5">
+            {ids && (
+              <div className="notice row justify-between">
+                <strong>Alleen je selectie ({selected.length})</strong>
+                <Link
+                  to="/export"
+                  replace
+                  className="textlink"
+                  onClick={() => {
+                    setFile(undefined)
+                    setCompleteOnly(false)
+                    setError('')
+                  }}
+                >
+                  Hele dossier kiezen
+                </Link>
+              </div>
+            )}
+            <div className="toolbar">
+              <h2>
+                {items.length}{' '}
+                {items.length === 1 ? 'aansluiting' : 'aansluitingen'} in je
+                export
+              </h2>
+              <Link to="/connections" className="textlink">
+                Overzicht <ArrowRight size={16} />
+              </Link>
+            </div>
+            {!!duplicates.length && (
+              <div className="notice warn">
+                {duplicates.length} dubbele EAN-code(s) overgeslagen. We kiezen
+                de meest volledige aansluiting en bij gelijke volledigheid de
+                nieuwste.
+              </div>
+            )}
+            {!!warnings && (
+              <p className="mb-3">
+                {warnings} met een aandachtspunt, zoals een onbekende meetcode.
+              </p>
+            )}
+            {!!selected.length && !items.length && (
+              <p className="mb-3">
+                Er zijn nog geen complete aansluitingen. Vink de optie hieronder
+                uit om toch te exporteren.
+              </p>
+            )}
+            {incomplete ? (
+              <label className="row warn rounded-xl px-4 py-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={completeOnly}
+                  onChange={(e) => {
+                    setCompleteOnly(e.target.checked)
+                    setFile(undefined)
+                  }}
+                />
+                {incomplete} incompleet · Alleen complete aansluitingen
+                exporteren
+              </label>
+            ) : selected.length ? (
+              <span className="pill good">
+                <CheckCircle2 size={16} />
+                Alle verplichte velden ingevuld
+              </span>
+            ) : (
+              <p>De geselecteerde aansluitingen zijn niet meer beschikbaar.</p>
+            )}
+          </section>
+          <div className="steps">
+            {formats.map(([ext, title, desc, Icon, tone]) => (
+              <button
+                disabled={busy || !items.length}
+                key={ext}
+                className={'step text-left ' + tone}
+                onClick={() => generate(ext)}
+              >
+                <span className="tile">
+                  <Icon />
+                </span>
+                <div>
+                  <small>.{ext}</small>
+                  <h3>Export {title}</h3>
+                  <p>{desc}</p>
+                </div>
+                <Download className="go" size={18} />
+              </button>
+            ))}
+          </div>
+          {busy && (
+            <p role="status" className="mt-4">
+              Bestand maken…
+            </p>
+          )}
+          {file && (
+            <div className="notice row mt-5">
+              <strong>Bestand klaar</strong>
+              <button
+                className="btn-secondary"
+                onClick={async () => {
+                  ;(await import('../services/exportService')).downloadBlob(
+                    file,
+                    file.name,
+                  )
+                }}
+              >
+                Opnieuw downloaden
+              </button>
+              {navigator.canShare?.({ files: [file] }) && (
+                <button
+                  className="btn-primary"
+                  onClick={async () => {
+                    try {
+                      await navigator.share({
+                        files: [file],
+                        title: 'Impact Energy',
+                      })
+                    } catch {
+                      setError('Delen geannuleerd.')
+                    }
+                  }}
+                >
+                  <Share2 size={18} />
+                  Delen
+                </button>
+              )}
+            </div>
+          )}
+          {file && !demoMode && (
+            <div className="panel mt-4">
+              <h3>Versturen per e-mail</h3>
+              <p className="my-2 break-words">
+                Voeg <strong>{file.name}</strong> zelf als bijlage toe en vul
+                het e-mailadres van je contactpersoon in.
+              </p>
+              <a className="textlink" href={email}>
+                <Mail size={17} />
+                E-mail opstellen
+              </a>
+            </div>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <p className="mt-6 text-sm">
+            Het bestand bevat ook bedrijfs- en bankgegevens. Controleer de
+            ontvanger voordat je het deelt.
+          </p>
+        </>
+      )}
     </div>
   )
 }

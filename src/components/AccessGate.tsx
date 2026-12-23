@@ -1,106 +1,121 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { getSession, setAccessCode, type SessionState } from '../services/apiClient'
-import { isAiEnabled } from '../services/extractionConfig'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { LockKeyhole } from 'lucide-react'
+import {
+  getAccessCode,
+  getSession,
+  setAccessCode,
+  type SessionState,
+} from '../services/apiClient'
 
-type GateState = 'loading' | 'open' | SessionState['access']
+const PIN_LENGTH = 4
+type GateState = 'loading' | 'offline' | SessionState['access']
 
+const messages: Partial<Record<GateState, string>> = {
+  invalid: 'Deze pincode klopt niet.',
+  blocked: 'Te vaak een verkeerde pincode. Probeer het over een kwartier opnieuw.',
+  offline: 'Geen verbinding met de server. Controleer je internet en probeer het opnieuw.',
+}
+
+/** Laat de app pas zien als de server de pincode heeft goedgekeurd. */
 export const AccessGate = ({ children }: { children: ReactNode }) => {
   const [state, setState] = useState<GateState>('loading')
-  const [aiMissing, setAiMissing] = useState(false)
-  const [code, setCode] = useState('')
+  const [pin, setPin] = useState('')
   const [checking, setChecking] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
 
-  const applySession = (session: SessionState | null) => {
-    // Zonder server (statische hosting) is er niets om af te schermen.
-    setState(!session || session.access === 'ok' ? 'open' : session.access)
-    setAiMissing(isAiEnabled() && (!session || session.aiProvider === 'none'))
-  }
+  const apply = useCallback((session: SessionState | null) => {
+    // Zonder internet blijft het dossier bruikbaar op een apparaat dat al is ontgrendeld.
+    if (!session) return setState(getAccessCode() ? 'ok' : 'offline')
+    if (session.access === 'invalid') setAccessCode('')
+    setState(session.access)
+  }, [])
 
   useEffect(() => {
     let active = true
     void getSession().then((session) => {
-      if (active) applySession(session)
+      if (active) apply(session)
     })
     return () => {
       active = false
     }
-  }, [])
+  }, [apply])
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault()
-    const trimmed = code.trim()
-    if (!trimmed) return
+  const check = async (value: string) => {
+    if (checking || value.length !== PIN_LENGTH) return
     setChecking(true)
-    const session = await getSession(trimmed)
-    if (session?.access === 'ok') setAccessCode(trimmed)
-    applySession(session)
+    const session = await getSession(value)
+    if (session?.access === 'ok') setAccessCode(value)
+    apply(session)
+    setPin('')
     setChecking(false)
+    requestAnimationFrame(() => input.current?.focus())
   }
 
-  if (state === 'loading') {
-    return <p className="p-6 text-sm text-slate-500">Laden...</p>
-  }
-
-  if (state === 'not_configured') {
-    return (
-      <section className="mx-auto max-w-md rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-900 shadow-sm">
-        <h2 className="text-lg font-semibold">De app is nog niet ingesteld</h2>
-        <p className="mt-2">
-          Zet <code>APP_ACCESS_CODE</code> in de environment variables van de server en
-          publiceer de app opnieuw. Zonder code zou iedereen op jouw kosten documenten kunnen
-          verwerken.
-        </p>
-      </section>
-    )
-  }
-
-  if (state !== 'open') {
-    return (
-      <section className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-lg font-semibold">Toegangscode</h2>
-        <p className="mt-1 text-sm text-slate-600">
-          Vul de code in die je van Impact Energy hebt gekregen.
-        </p>
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3">
-          <label htmlFor="access-code" className="sr-only">
-            Toegangscode
-          </label>
-          <input
-            id="access-code"
-            type="password"
-            autoComplete="current-password"
-            autoFocus
-            value={code}
-            onChange={(event) => setCode(event.target.value)}
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-300"
-          />
-          {state === 'invalid' && (
-            <p role="alert" className="text-sm text-red-600">
-              Deze code klopt niet.
-            </p>
-          )}
-          {state === 'blocked' && (
-            <p role="alert" className="text-sm text-red-600">
-              Te vaak een verkeerde code. Wacht een minuut en probeer het opnieuw.
-            </p>
-          )}
-          <button type="submit" disabled={checking || !code.trim()} className="btn-primary w-full">
-            {checking ? 'Controleren...' : 'Verder'}
-          </button>
-        </form>
-      </section>
-    )
-  }
+  if (state === 'ok') return children
 
   return (
-    <>
-      {aiMissing && (
-        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Documenten lezen met AI is nog niet ingesteld op de server (<code>ANTHROPIC_API_KEY</code> of{' '}
-          <code>GROQ_API_KEY</code>). Excel, CSV en handmatig invoeren werken wel.
-        </div>
-      )}
-      {children}
-    </>
+    <main className="min-h-dvh grid place-items-center p-5">
+      <section className="panel w-full max-w-sm text-center">
+        <img
+          className="brand mx-auto mb-7"
+          src="/impactenergy-logo-header-full.png"
+          alt="Impact Energy"
+        />
+        {state === 'loading' ? (
+          <p role="status">Even laden…</p>
+        ) : state === 'not_configured' ? (
+          <>
+            <h1 className="!text-2xl">Nog niet ingesteld</h1>
+            <p className="mt-2">
+              Zet <code>APP_ACCESS_CODE</code> in de instellingen van de server en
+              publiceer de app opnieuw.
+            </p>
+          </>
+        ) : (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              void check(pin)
+            }}
+          >
+            <span className="tile mint mx-auto mb-4">
+              <LockKeyhole size={22} />
+            </span>
+            <h1 className="!text-2xl">Vul je pincode in</h1>
+            <p id="pin-help" className="mt-1">
+              De 4 cijfers die je van Impact Energy hebt gekregen.
+            </p>
+            <input
+              ref={input}
+              id="access-code"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus
+              maxLength={PIN_LENGTH}
+              aria-label="Pincode"
+              aria-describedby="pin-help"
+              value={pin}
+              readOnly={checking}
+              onChange={(event) => {
+                const value = event.target.value.replace(/\D/g, '')
+                setPin(value)
+                if (value.length === PIN_LENGTH) void check(value)
+              }}
+              className="field text-center !text-2xl tracking-[0.6em] mt-5"
+            />
+            <p role="alert" className="min-h-6 mt-2 text-sm !text-red-700">
+              {!checking && messages[state]}
+            </p>
+            <button
+              className="btn-primary w-full mt-1"
+              disabled={checking || pin.length !== PIN_LENGTH}
+            >
+              {checking ? 'Controleren…' : 'Openen'}
+            </button>
+          </form>
+        )}
+      </section>
+    </main>
   )
 }

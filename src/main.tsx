@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import App from './App.tsx'
-import { UploadProvider } from './contexts/uploadContext'
-import { ReviewProvider } from './contexts/reviewContext'
+import { UploadProvider } from './contexts/uploadProvider'
+import { ReviewProvider } from './contexts/reviewProvider'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -17,3 +17,7 @@ createRoot(document.getElementById('root')!).render(
     </BrowserRouter>
   </StrictMode>,
 )
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/sw.js').catch(() => undefined)
+}

@@ -1,3 +1,4 @@
+import { unitFor } from '../utils/energy'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import {
   CONNECTION_PRODUCTS,
@@ -44,16 +45,7 @@ const GRID_OPERATORS = [
   'Overig',
 ] as const
 const GRID_OPERATOR_OTHER_VALUE = '__other__'
-type LookupStatus = 'idle' | 'loading' | 'success' | 'mismatch' | 'notfound' | 'error'
-
-const sameName = (a: string, b: string) => {
-  const normalize = (value: string) =>
-    value
-      .normalize('NFD')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '')
-  return normalize(a) === normalize(b)
-}
+type LookupStatus = 'idle' | 'loading' | 'success' | 'notfound' | 'error'
 
 const COMPANY_ACTIVE_LABELS: Record<string, string> = {
   active: 'Actief',
@@ -72,10 +64,9 @@ export const ConnectionForm = ({
   showErrors,
   onChange,
 }: ConnectionFormProps) => {
-  const [lookupResult, setLookupStatus] = useState<LookupStatus>('idle')
-  const onChangeRef = useRef(onChange)
-  const [lookupAddressText, setLookupAddressText] = useState('')
+  const [lookupStatus, setLookupStatus] = useState<LookupStatus>('idle')
   const [gridOperatorCustomDraft, setGridOperatorCustomDraft] = useState('')
+  const latestChange = useRef(onChange)
   const latestValuesRef = useRef(value)
   const lookupTimerRef = useRef<number | undefined>(undefined)
   const abortRef = useRef<AbortController | null>(null)
@@ -103,18 +94,23 @@ export const ConnectionForm = ({
 
   useEffect(() => {
     latestValuesRef.current = value
-    onChangeRef.current = onChange
+    latestChange.current = onChange
   }, [value, onChange])
 
-  const lookupPostcode = normalizePostcode(value.deliveryPostcode?.trim() ?? '')
-  const lookupHouseNumber = extractHouseNumber(value.deliveryHouseNumber?.trim() ?? '')
-  const canLookup = isValidNlPostcode(lookupPostcode) && Boolean(lookupHouseNumber)
-  const lookupStatus = canLookup ? lookupResult : 'idle'
-
   useEffect(() => {
-    if (!canLookup) return
-    const normalizedPostcode = lookupPostcode
-    const numericHouseNumber = lookupHouseNumber
+    const rawPostcode = value.deliveryPostcode?.trim() ?? ''
+    const rawHouseNumber = value.deliveryHouseNumber?.trim() ?? ''
+    const normalizedPostcode = normalizePostcode(rawPostcode)
+    const numericHouseNumber = extractHouseNumber(rawHouseNumber)
+
+    if (
+      latestValuesRef.current.deliveryStreet &&
+      latestValuesRef.current.deliveryCity
+    )
+      return
+    if (!isValidNlPostcode(normalizedPostcode) || !numericHouseNumber) {
+      return
+    }
 
     if (lookupTimerRef.current) {
       window.clearTimeout(lookupTimerRef.current)
@@ -151,18 +147,13 @@ export const ConnectionForm = ({
         }
 
         if (!latest.deliveryStreet || latest.deliveryStreet.trim() === '') {
-          onChangeRef.current('deliveryStreet', result.street)
+          latestChange.current('deliveryStreet', result.street)
         }
         if (!latest.deliveryCity || latest.deliveryCity.trim() === '') {
-          onChangeRef.current('deliveryCity', result.city)
+          latestChange.current('deliveryCity', result.city)
         }
 
-        const street = latest.deliveryStreet?.trim()
-        const city = latest.deliveryCity?.trim()
-        const matches =
-          (!street || sameName(street, result.street)) && (!city || sameName(city, result.city))
-        setLookupAddressText(`${result.street}, ${result.city}`)
-        setLookupStatus(matches ? 'success' : 'mismatch')
+        setLookupStatus('success')
       } catch (error) {
         if ((error as DOMException).name === 'AbortError') return
         setLookupStatus('error')
@@ -175,7 +166,7 @@ export const ConnectionForm = ({
       }
       abortRef.current?.abort()
     }
-  }, [canLookup, lookupPostcode, lookupHouseNumber])
+  }, [value.deliveryPostcode, value.deliveryHouseNumber])
 
   const normalizedGridOperator = (value.gridOperator ?? '').trim()
   const isStandardGridOperator = GRID_OPERATORS.includes(
@@ -183,9 +174,7 @@ export const ConnectionForm = ({
   )
   const isOtherGridOperator = normalizedGridOperator === 'Anders'
   const hasCustomGridOperator =
-    !!normalizedGridOperator &&
-    !isStandardGridOperator &&
-    !isOtherGridOperator
+    !!normalizedGridOperator && !isStandardGridOperator && !isOtherGridOperator
   const gridOperatorSelectValue = isStandardGridOperator
     ? normalizedGridOperator
     : hasCustomGridOperator || isOtherGridOperator
@@ -194,12 +183,10 @@ export const ConnectionForm = ({
   const showCustomGridOperator =
     gridOperatorSelectValue === GRID_OPERATOR_OTHER_VALUE
   const customGridOperator = hasCustomGridOperator
-    ? normalizedGridOperator
+    ? value.gridOperator
     : gridOperatorCustomDraft
 
-  const handleGridOperatorSelect = (
-    event: ChangeEvent<HTMLSelectElement>,
-  ) => {
+  const handleGridOperatorSelect = (event: ChangeEvent<HTMLSelectElement>) => {
     const selected = event.target.value
     if (selected === '') {
       onChange('gridOperator', '')
@@ -219,35 +206,33 @@ export const ConnectionForm = ({
     const next = event.target.value
     setGridOperatorCustomDraft(next)
     const trimmed = next.trim()
-    onChange('gridOperator', trimmed || 'Anders')
+    onChange('gridOperator', trimmed ? next : 'Anders')
   }
 
   const lookupMessage =
-    lookupStatus === 'loading'
-      ? 'Adres ophalen op basis van postcode en huisnummer...'
-      : lookupStatus === 'success'
-        ? 'Adres gevonden en aangevuld waar mogelijk.'
-        : lookupStatus === 'mismatch'
-          ? `Bij deze postcode en dit huisnummer hoort: ${lookupAddressText}. Controleer het adres.`
+    !isValidNlPostcode(value.deliveryPostcode ?? '') ||
+    !value.deliveryHouseNumber
+      ? ''
+      : lookupStatus === 'loading'
+        ? 'Adres ophalen op basis van postcode en huisnummer...'
+        : lookupStatus === 'success'
+          ? 'Adres gevonden en aangevuld waar mogelijk.'
           : lookupStatus === 'notfound'
-          ? 'Geen adres gevonden. Controleer postcode en huisnummer.'
-          : lookupStatus === 'error'
-            ? 'Adres ophalen mislukt. Vul het adres handmatig in.'
-            : ''
+            ? 'Geen adres gevonden. Controleer postcode en huisnummer.'
+            : lookupStatus === 'error'
+              ? 'Adres ophalen mislukt. Vul het adres handmatig in.'
+              : ''
 
   const lookupTone =
     lookupStatus === 'success'
       ? 'text-emerald-600'
-      : lookupStatus === 'mismatch' || lookupStatus === 'notfound' || lookupStatus === 'error'
+      : lookupStatus === 'notfound' || lookupStatus === 'error'
         ? 'text-amber-700'
         : 'text-slate-500'
 
   const invoiceSameAsDelivery = value.invoiceSameAsDelivery !== false
 
-  const applyKvkProfile = (
-    profile: KvkProfile,
-    signatory?: KvkSignatory,
-  ) => {
+  const applyKvkProfile = (profile: KvkProfile, signatory?: KvkSignatory) => {
     const patch = buildKvkPatch(profile, signatory)
     const fields = Object.entries(patch) as Array<
       [keyof ConnectionDraft, string | boolean | undefined]
@@ -260,11 +245,11 @@ export const ConnectionForm = ({
   }
 
   return (
-    <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-lg font-semibold">Basisgegevens</h2>
+    <div className="space-y-5 intake">
+      <section className="panel">
+        <h2 className="text-lg font-semibold">Aansluiting</h2>
         <p className="mt-1 text-sm text-slate-600">
-          Deze velden zijn verplicht voor een complete aansluiting.
+          Velden met een sterretje zijn verplicht.
         </p>
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <FormField
@@ -313,283 +298,6 @@ export const ConnectionForm = ({
           </FormField>
 
           <FormField
-            label="Tenaamstelling"
-            htmlFor="tenaamstelling"
-            required={required.has('tenaamstelling')}
-            error={getError('tenaamstelling')}
-            warning={getWarning('tenaamstelling')}
-            confidence={getConfidence('tenaamstelling')}
-          >
-            <input
-              id="tenaamstelling"
-              name="tenaamstelling"
-              value={value.tenaamstelling ?? ''}
-              onChange={(event) => onChange('tenaamstelling', event.target.value)}
-              placeholder="Naam op contract/factuur"
-              className={inputClassName(!!getError('tenaamstelling'))}
-            />
-          </FormField>
-
-          <div className="sm:col-span-2">
-            <KvkLookupWizard onApply={applyKvkProfile} />
-          </div>
-
-          <div className="sm:col-span-2 pt-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Bedrijf
-            </p>
-          </div>
-
-          <FormField
-            label="KvK-nummer"
-            htmlFor="kvkNumber"
-            required={required.has('kvkNumber')}
-            error={getError('kvkNumber')}
-            warning={getWarning('kvkNumber')}
-            confidence={getConfidence('kvkNumber')}
-            helpText="KvK is 8 cijfers (NL)."
-          >
-            <input
-              id="kvkNumber"
-              name="kvkNumber"
-              value={value.kvkNumber ?? ''}
-              onChange={(event) => onChange('kvkNumber', event.target.value)}
-              placeholder="12345678"
-              inputMode="numeric"
-              className={inputClassName(!!getError('kvkNumber'))}
-            />
-          </FormField>
-
-          <FormField
-            label="Juridische naam (legal name)"
-            htmlFor="legalName"
-            error={getError('legalName')}
-            warning={getWarning('legalName')}
-            confidence={getConfidence('legalName')}
-          >
-            <input
-              id="legalName"
-              name="legalName"
-              value={value.legalName ?? ''}
-              onChange={(event) => onChange('legalName', event.target.value)}
-              placeholder="Statutaire naam"
-              className={inputClassName(!!getError('legalName'))}
-            />
-          </FormField>
-
-          <FormField
-            label="Handelsnaam"
-            htmlFor="tradeName"
-            error={getError('tradeName')}
-            warning={getWarning('tradeName')}
-            confidence={getConfidence('tradeName')}
-          >
-            <input
-              id="tradeName"
-              name="tradeName"
-              value={value.tradeName ?? ''}
-              onChange={(event) => onChange('tradeName', event.target.value)}
-              placeholder="Naam waaronder het bedrijf handelt"
-              className={inputClassName(!!getError('tradeName'))}
-            />
-          </FormField>
-
-          <FormField
-            label="Rechtsvorm"
-            htmlFor="legalForm"
-            error={getError('legalForm')}
-            warning={getWarning('legalForm')}
-            confidence={getConfidence('legalForm')}
-          >
-            <input
-              id="legalForm"
-              name="legalForm"
-              value={value.legalForm ?? ''}
-              onChange={(event) => onChange('legalForm', event.target.value)}
-              placeholder="Bijv. BV, VOF, Stichting"
-              className={inputClassName(!!getError('legalForm'))}
-            />
-          </FormField>
-
-          <FormField
-            label="Status bedrijf"
-            htmlFor="companyActive"
-            error={getError('companyActive')}
-            warning={getWarning('companyActive')}
-            confidence={getConfidence('companyActive')}
-          >
-            <select
-              id="companyActive"
-              name="companyActive"
-              value={value.companyActive ?? ''}
-              onChange={(event) => onChange('companyActive', event.target.value)}
-              className={inputClassName(!!getError('companyActive'))}
-            >
-              <option value="">Onbekend</option>
-              {COMPANY_ACTIVE_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {COMPANY_ACTIVE_LABELS[option] ?? option}
-                </option>
-              ))}
-            </select>
-          </FormField>
-
-          <FormField
-            label="IBAN"
-            htmlFor="iban"
-            required={required.has('iban')}
-            error={getError('iban')}
-            warning={getWarning('iban')}
-            confidence={getConfidence('iban')}
-            helpText="Vul het IBAN in zoals op factuur of contract."
-          >
-            <input
-              id="iban"
-              name="iban"
-              value={value.iban ?? ''}
-              onChange={(event) => onChange('iban', event.target.value.toUpperCase())}
-              placeholder="NL00BANK0123456789"
-              className={inputClassName(!!getError('iban'))}
-            />
-          </FormField>
-
-          <FormField
-            label="Tekenbevoegde volgens KvK"
-            htmlFor="authorizedSignatory"
-            required={required.has('authorizedSignatory')}
-            error={getError('authorizedSignatory')}
-            warning={getWarning('authorizedSignatory')}
-            confidence={getConfidence('authorizedSignatory')}
-          >
-            <input
-              id="authorizedSignatory"
-              name="authorizedSignatory"
-              value={value.authorizedSignatory ?? ''}
-              onChange={(event) =>
-                onChange('authorizedSignatory', event.target.value)
-              }
-              placeholder="Naam tekenbevoegde"
-              className={inputClassName(!!getError('authorizedSignatory'))}
-            />
-          </FormField>
-
-          <FormField
-            label="Rol tekenbevoegde"
-            htmlFor="authorizedSignatoryRole"
-            error={getError('authorizedSignatoryRole')}
-            warning={getWarning('authorizedSignatoryRole')}
-            confidence={getConfidence('authorizedSignatoryRole')}
-          >
-            <input
-              id="authorizedSignatoryRole"
-              name="authorizedSignatoryRole"
-              value={value.authorizedSignatoryRole ?? ''}
-              onChange={(event) =>
-                onChange('authorizedSignatoryRole', event.target.value)
-              }
-              placeholder="Bijv. directeur, procuratiehouder"
-              className={inputClassName(!!getError('authorizedSignatoryRole'))}
-            />
-          </FormField>
-
-          <div className="sm:col-span-2 pt-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Contact
-            </p>
-          </div>
-
-          <FormField
-            label="Contact e-mail"
-            htmlFor="contactEmail"
-            error={getError('contactEmail')}
-            warning={getWarning('contactEmail')}
-            confidence={getConfidence('contactEmail')}
-          >
-            <input
-              id="contactEmail"
-              name="contactEmail"
-              value={value.contactEmail ?? ''}
-              onChange={(event) => onChange('contactEmail', event.target.value)}
-              placeholder="info@bedrijf.nl"
-              className={inputClassName(!!getError('contactEmail'))}
-            />
-          </FormField>
-
-          <FormField
-            label="Contact telefoon"
-            htmlFor="contactPhone"
-            error={getError('contactPhone')}
-            warning={getWarning('contactPhone')}
-            confidence={getConfidence('contactPhone')}
-          >
-            <input
-              id="contactPhone"
-              name="contactPhone"
-              value={value.contactPhone ?? ''}
-              onChange={(event) => onChange('contactPhone', event.target.value)}
-              placeholder="020-1234567"
-              className={inputClassName(!!getError('contactPhone'))}
-            />
-          </FormField>
-
-          <FormField
-            label="Website"
-            htmlFor="website"
-            error={getError('website')}
-            warning={getWarning('website')}
-            confidence={getConfidence('website')}
-          >
-            <input
-              id="website"
-              name="website"
-              value={value.website ?? ''}
-              onChange={(event) => onChange('website', event.target.value)}
-              placeholder="www.bedrijf.nl"
-              className={inputClassName(!!getError('website'))}
-            />
-          </FormField>
-
-          <div className="sm:col-span-2 pt-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Facturatie
-            </p>
-          </div>
-
-          <FormField
-            label="Factuur e-mail"
-            htmlFor="invoiceEmail"
-            error={getError('invoiceEmail')}
-            warning={getWarning('invoiceEmail')}
-            confidence={getConfidence('invoiceEmail')}
-          >
-            <input
-              id="invoiceEmail"
-              name="invoiceEmail"
-              value={value.invoiceEmail ?? ''}
-              onChange={(event) => onChange('invoiceEmail', event.target.value)}
-              placeholder="facturen@bedrijf.nl"
-              className={inputClassName(!!getError('invoiceEmail'))}
-            />
-          </FormField>
-
-          <FormField
-            label="BTW-nummer"
-            htmlFor="vatNumber"
-            error={getError('vatNumber')}
-            warning={getWarning('vatNumber')}
-            confidence={getConfidence('vatNumber')}
-          >
-            <input
-              id="vatNumber"
-              name="vatNumber"
-              value={value.vatNumber ?? ''}
-              onChange={(event) => onChange('vatNumber', event.target.value)}
-              placeholder="NL123456789B01"
-              className={inputClassName(!!getError('vatNumber'))}
-            />
-          </FormField>
-
-          <FormField
             label="Telemetriecode / Meetcode"
             htmlFor="telemetryCode"
             required={required.has('telemetryCode')}
@@ -611,7 +319,9 @@ export const ConnectionForm = ({
               />
               <button
                 type="button"
-                onClick={() => onChange('telemetryCode', TELEMETRY_CODE_UNKNOWN)}
+                onClick={() =>
+                  onChange('telemetryCode', TELEMETRY_CODE_UNKNOWN)
+                }
                 className="rounded-full border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700 transition hover:border-slate-300"
               >
                 Ik weet dit niet
@@ -630,7 +340,9 @@ export const ConnectionForm = ({
               id="telemetryType"
               name="telemetryType"
               value={value.telemetryType ?? ''}
-              onChange={(event) => onChange('telemetryType', event.target.value)}
+              onChange={(event) =>
+                onChange('telemetryType', event.target.value)
+              }
               className={inputClassName(!!getError('telemetryType'))}
             >
               <option value="">Selecteer telemetrie type</option>
@@ -655,7 +367,9 @@ export const ConnectionForm = ({
               id="marketSegment"
               name="marketSegment"
               value={value.marketSegment ?? ''}
-              onChange={(event) => onChange('marketSegment', event.target.value)}
+              onChange={(event) =>
+                onChange('marketSegment', event.target.value)
+              }
               className={inputClassName(!!getError('marketSegment'))}
             >
               <option value="">Selecteer segment</option>
@@ -668,11 +382,11 @@ export const ConnectionForm = ({
           </FormField>
         </div>
       </section>
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <section className="panel">
         <h3 className="text-base font-semibold">Leveringsadres (verplicht)</h3>
         <p className="mt-1 text-sm text-slate-600">
-          Begin met postcode en huisnummer. Straat en plaats vullen we waar mogelijk aan.
+          Begin met postcode en huisnummer. Straat en plaats vullen we waar
+          mogelijk aan.
         </p>
         {value.addressWarning && (
           <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
@@ -736,7 +450,9 @@ export const ConnectionForm = ({
                 onChange('deliveryHouseNumberAddition', event.target.value)
               }
               placeholder="A / bis"
-              className={inputClassName(!!getError('deliveryHouseNumberAddition'))}
+              className={inputClassName(
+                !!getError('deliveryHouseNumberAddition'),
+              )}
             />
           </FormField>
 
@@ -752,7 +468,9 @@ export const ConnectionForm = ({
               id="deliveryStreet"
               name="deliveryStreet"
               value={value.deliveryStreet ?? ''}
-              onChange={(event) => onChange('deliveryStreet', event.target.value)}
+              onChange={(event) =>
+                onChange('deliveryStreet', event.target.value)
+              }
               placeholder="Straatnaam"
               className={inputClassName(!!getError('deliveryStreet'))}
             />
@@ -779,8 +497,265 @@ export const ConnectionForm = ({
           <p className={`mt-3 text-xs ${lookupTone}`}>{lookupMessage}</p>
         )}
       </section>
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <section className="panel">
+        <h2>Afsluiter</h2>
+        <p className="mb-4 mt-1 text-sm">
+          Het bedrijf dat het contract afsluit. KVK vult het factuuradres in en
+          laat de leveringslocatie staan.
+        </p>
+        <KvkLookupWizard onApply={applyKvkProfile} />
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          {' '}
+          <FormField
+            label="Tenaamstelling"
+            htmlFor="tenaamstelling"
+            required={required.has('tenaamstelling')}
+            error={getError('tenaamstelling')}
+            warning={getWarning('tenaamstelling')}
+            confidence={getConfidence('tenaamstelling')}
+          >
+            <input
+              id="tenaamstelling"
+              name="tenaamstelling"
+              value={value.tenaamstelling ?? ''}
+              onChange={(event) =>
+                onChange('tenaamstelling', event.target.value)
+              }
+              placeholder="Naam op contract/factuur"
+              className={inputClassName(!!getError('tenaamstelling'))}
+            />
+          </FormField>
+          <FormField
+            label="KvK-nummer"
+            htmlFor="kvkNumber"
+            required={required.has('kvkNumber')}
+            error={getError('kvkNumber')}
+            warning={getWarning('kvkNumber')}
+            confidence={getConfidence('kvkNumber')}
+            helpText="KvK is 8 cijfers (NL)."
+          >
+            <input
+              id="kvkNumber"
+              name="kvkNumber"
+              value={value.kvkNumber ?? ''}
+              onChange={(event) => onChange('kvkNumber', event.target.value)}
+              placeholder="12345678"
+              inputMode="numeric"
+              className={inputClassName(!!getError('kvkNumber'))}
+            />
+          </FormField>
+          <FormField
+            label="Rechtsvorm"
+            htmlFor="legalForm"
+            error={getError('legalForm')}
+            warning={getWarning('legalForm')}
+            confidence={getConfidence('legalForm')}
+          >
+            <input
+              id="legalForm"
+              name="legalForm"
+              value={value.legalForm ?? ''}
+              onChange={(event) => onChange('legalForm', event.target.value)}
+              placeholder="Bijv. BV, VOF, Stichting"
+              className={inputClassName(!!getError('legalForm'))}
+            />
+          </FormField>
+          <FormField
+            label="Status bedrijf"
+            htmlFor="companyActive"
+            error={getError('companyActive')}
+            warning={getWarning('companyActive')}
+            confidence={getConfidence('companyActive')}
+          >
+            <select
+              id="companyActive"
+              name="companyActive"
+              value={value.companyActive ?? 'unknown'}
+              onChange={(event) =>
+                onChange('companyActive', event.target.value)
+              }
+              className={inputClassName(!!getError('companyActive'))}
+            >
+              {COMPANY_ACTIVE_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {COMPANY_ACTIVE_LABELS[option] ?? option}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField
+            label="IBAN"
+            htmlFor="iban"
+            required={required.has('iban')}
+            error={getError('iban')}
+            warning={getWarning('iban')}
+            confidence={getConfidence('iban')}
+            helpText="Vul het IBAN in zoals op factuur of contract."
+          >
+            <input
+              id="iban"
+              name="iban"
+              value={value.iban ?? ''}
+              onChange={(event) =>
+                onChange('iban', event.target.value.toUpperCase())
+              }
+              placeholder="NL00BANK0123456789"
+              className={inputClassName(!!getError('iban'))}
+            />
+          </FormField>
+          <FormField
+            label="Tekenbevoegde volgens KvK"
+            htmlFor="authorizedSignatory"
+            required={required.has('authorizedSignatory')}
+            error={getError('authorizedSignatory')}
+            warning={getWarning('authorizedSignatory')}
+            confidence={getConfidence('authorizedSignatory')}
+          >
+            <input
+              id="authorizedSignatory"
+              name="authorizedSignatory"
+              value={value.authorizedSignatory ?? ''}
+              onChange={(event) =>
+                onChange('authorizedSignatory', event.target.value)
+              }
+              placeholder="Naam tekenbevoegde"
+              className={inputClassName(!!getError('authorizedSignatory'))}
+            />
+          </FormField>
+          <FormField
+            label="Rol tekenbevoegde"
+            htmlFor="authorizedSignatoryRole"
+            error={getError('authorizedSignatoryRole')}
+            warning={getWarning('authorizedSignatoryRole')}
+            confidence={getConfidence('authorizedSignatoryRole')}
+          >
+            <input
+              id="authorizedSignatoryRole"
+              name="authorizedSignatoryRole"
+              value={value.authorizedSignatoryRole ?? ''}
+              onChange={(event) =>
+                onChange('authorizedSignatoryRole', event.target.value)
+              }
+              placeholder="Bijv. directeur, procuratiehouder"
+              className={inputClassName(!!getError('authorizedSignatoryRole'))}
+            />
+          </FormField>
+          <details
+            key={value.id}
+            className="sm:col-span-2"
+            open={Boolean(
+              value.contactEmail ||
+                value.contactPhone ||
+                value.website ||
+                value.invoiceEmail ||
+                value.vatNumber,
+            )}
+          >
+            <summary className="cursor-pointer text-sm font-bold text-teal-800 py-3">
+              Contact en facturatie (optioneel)
+            </summary>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField
+                label="Contact e-mail"
+                htmlFor="contactEmail"
+                error={getError('contactEmail')}
+                warning={getWarning('contactEmail')}
+                confidence={getConfidence('contactEmail')}
+              >
+                <input
+                  id="contactEmail"
+                  name="contactEmail"
+                  type="email"
+                  value={value.contactEmail ?? ''}
+                  onChange={(event) =>
+                    onChange('contactEmail', event.target.value)
+                  }
+                  placeholder="info@bedrijf.nl"
+                  className={inputClassName(!!getError('contactEmail'))}
+                />
+              </FormField>
+              <FormField
+                label="Contact telefoon"
+                htmlFor="contactPhone"
+                error={getError('contactPhone')}
+                warning={getWarning('contactPhone')}
+                confidence={getConfidence('contactPhone')}
+              >
+                <input
+                  id="contactPhone"
+                  name="contactPhone"
+                  type="tel"
+                  value={value.contactPhone ?? ''}
+                  onChange={(event) =>
+                    onChange('contactPhone', event.target.value)
+                  }
+                  placeholder="020-1234567"
+                  className={inputClassName(!!getError('contactPhone'))}
+                />
+              </FormField>
+              <FormField
+                label="Website"
+                htmlFor="website"
+                error={getError('website')}
+                warning={getWarning('website')}
+                confidence={getConfidence('website')}
+              >
+                <input
+                  id="website"
+                  name="website"
+                  value={value.website ?? ''}
+                  onChange={(event) => onChange('website', event.target.value)}
+                  placeholder="www.bedrijf.nl"
+                  className={inputClassName(!!getError('website'))}
+                />
+              </FormField>
+              <div className="sm:col-span-2 pt-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Facturatie
+                </p>
+              </div>
+              <FormField
+                label="Factuur e-mail"
+                htmlFor="invoiceEmail"
+                error={getError('invoiceEmail')}
+                warning={getWarning('invoiceEmail')}
+                confidence={getConfidence('invoiceEmail')}
+              >
+                <input
+                  id="invoiceEmail"
+                  name="invoiceEmail"
+                  type="email"
+                  value={value.invoiceEmail ?? ''}
+                  onChange={(event) =>
+                    onChange('invoiceEmail', event.target.value)
+                  }
+                  placeholder="facturen@bedrijf.nl"
+                  className={inputClassName(!!getError('invoiceEmail'))}
+                />
+              </FormField>
+              <FormField
+                label="BTW-nummer"
+                htmlFor="vatNumber"
+                error={getError('vatNumber')}
+                warning={getWarning('vatNumber')}
+                confidence={getConfidence('vatNumber')}
+              >
+                <input
+                  id="vatNumber"
+                  name="vatNumber"
+                  value={value.vatNumber ?? ''}
+                  onChange={(event) =>
+                    onChange('vatNumber', event.target.value)
+                  }
+                  placeholder="NL123456789B01"
+                  className={inputClassName(!!getError('vatNumber'))}
+                />
+              </FormField>
+            </div>
+          </details>
+        </div>
+      </section>
+      <section className="panel">
         <h3 className="text-base font-semibold">Factuuradres (optioneel)</h3>
         <p className="mt-1 text-sm text-slate-600">
           Vink uit als het factuuradres afwijkt van het leveringsadres.
@@ -856,7 +831,9 @@ export const ConnectionForm = ({
                   onChange('invoiceHouseNumberAddition', event.target.value)
                 }
                 placeholder="A / bis"
-                className={inputClassName(!!getError('invoiceHouseNumberAddition'))}
+                className={inputClassName(
+                  !!getError('invoiceHouseNumberAddition'),
+                )}
               />
             </FormField>
 
@@ -872,7 +849,9 @@ export const ConnectionForm = ({
                 id="invoiceStreet"
                 name="invoiceStreet"
                 value={value.invoiceStreet ?? ''}
-                onChange={(event) => onChange('invoiceStreet', event.target.value)}
+                onChange={(event) =>
+                  onChange('invoiceStreet', event.target.value)
+                }
                 placeholder="Straatnaam"
                 className={inputClassName(!!getError('invoiceStreet'))}
               />
@@ -890,16 +869,19 @@ export const ConnectionForm = ({
                 id="invoiceCity"
                 name="invoiceCity"
                 value={value.invoiceCity ?? ''}
-                onChange={(event) => onChange('invoiceCity', event.target.value)}
+                onChange={(event) =>
+                  onChange('invoiceCity', event.target.value)
+                }
                 className={inputClassName(!!getError('invoiceCity'))}
               />
             </FormField>
           </div>
         )}
       </section>
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h3 className="text-base font-semibold">Aanvullende velden (optioneel)</h3>
+      <section className="panel">
+        <h3 className="text-base font-semibold">
+          Aanvullende velden (optioneel)
+        </h3>
         <p className="mt-1 text-sm text-slate-600">
           Niet verplicht, maar handig voor een compleet dossier.
         </p>
@@ -914,7 +896,7 @@ export const ConnectionForm = ({
               className={inputClassName()}
             />
           </FormField>
-          <FormField label="Netbeheerder" htmlFor="gridOperator">
+          <FormField label="Netbeheerder" htmlFor="gridOperator" warning={getWarning('gridOperator')} confidence={getConfidence('gridOperator')}>
             <select
               id="gridOperator"
               name="gridOperator"
@@ -951,7 +933,7 @@ export const ConnectionForm = ({
               </p>
             </FormField>
           )}
-          <FormField label="Leverancier" htmlFor="supplier">
+          <FormField label="Leverancier" htmlFor="supplier" warning={getWarning('supplier')} confidence={getConfidence('supplier')}>
             <input
               id="supplier"
               name="supplier"
@@ -961,7 +943,7 @@ export const ConnectionForm = ({
               className={inputClassName()}
             />
           </FormField>
-          <FormField label="Meternummer" htmlFor="meterNumber">
+          <FormField label="Meternummer" htmlFor="meterNumber" warning={getWarning('meterNumber')} confidence={getConfidence('meterNumber')}>
             <input
               id="meterNumber"
               name="meterNumber"
@@ -971,30 +953,58 @@ export const ConnectionForm = ({
               className={inputClassName()}
             />
           </FormField>
-          <FormField label="Jaarverbruik hoog" htmlFor="annualUsageNormal">
+          <FormField label="Contractnummer" htmlFor="contractNumber" warning={getWarning('contractNumber')} confidence={getConfidence('contractNumber')}>
             <input
-              id="annualUsageNormal"
-              name="annualUsageNormal"
-              value={value.annualUsageNormal ?? ''}
-              onChange={(event) =>
-                onChange('annualUsageNormal', event.target.value)
-              }
-              placeholder="kWh / m3"
               className={inputClassName()}
+              id="contractNumber"
+              value={value.contractNumber ?? ''}
+              onChange={(e) => onChange('contractNumber', e.target.value)}
             />
           </FormField>
-          <FormField label="Jaarverbruik laag" htmlFor="annualUsageLow">
+          <FormField
+            label="Einddatum contract"
+            htmlFor="contractEnd"
+            error={getError('contractEnd')}
+            warning={getWarning('contractEnd')}
+            confidence={getConfidence('contractEnd')}
+          >
             <input
-              id="annualUsageLow"
-              name="annualUsageLow"
-              value={value.annualUsageLow ?? ''}
-              onChange={(event) =>
-                onChange('annualUsageLow', event.target.value)
-              }
-              placeholder="kWh / m3"
-              className={inputClassName()}
+              type="date"
+              className={inputClassName(!!getError('contractEnd'))}
+              id="contractEnd"
+              value={value.contractEnd ?? ''}
+              onChange={(e) => onChange('contractEnd', e.target.value)}
             />
           </FormField>
+          <div className="sm:col-span-2">
+            <h3>Jaarverbruik {unitFor(value) && 'in ' + unitFor(value)}</h3>
+            <p className="text-sm">
+              Vul het totaal in bij één tarief. Heb je twee tarieven? Vul dan
+              normaal en laag apart in.
+            </p>
+          </div>
+          {(['annualUsageNormal', 'annualUsageLow'] as const).map((key) => (
+            <FormField
+              key={key}
+              label={
+                key === 'annualUsageNormal'
+                  ? 'Normaal of totaal'
+                  : 'Laag tarief'
+              }
+              htmlFor={key}
+              error={getError(key)}
+            warning={getWarning(key)}
+            confidence={getConfidence(key)}
+            >
+              <input
+                id={key}
+                inputMode="decimal"
+                value={value[key] ?? ''}
+                onChange={(e) => onChange(key, e.target.value)}
+                className={inputClassName(!!getError(key))}
+              />
+            </FormField>
+          ))}
           <FormField label="Status" htmlFor="status">
             <input
               id="status"
@@ -1005,7 +1015,7 @@ export const ConnectionForm = ({
               className={inputClassName()}
             />
           </FormField>
-          <FormField label="Notities" htmlFor="notes" className="sm:col-span-2">
+          <FormField label="Notities" htmlFor="notes" className="sm:col-span-2" warning={getWarning('notes')} confidence={getConfidence('notes')}>
             <textarea
               id="notes"
               name="notes"

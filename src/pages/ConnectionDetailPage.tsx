@@ -1,180 +1,180 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, Check, Trash2 } from 'lucide-react'
 import { ConnectionForm } from '../components/ConnectionForm'
-import { createDraftConnection, type ConnectionDraft } from '../models/connection'
-import { deleteConnection, getConnectionById, saveConnection } from '../services/storageService'
-import { applyFieldChange } from '../utils/editConnection'
+import {
+  createDraftConnection,
+  type ConnectionDraft as Draft,
+} from '../models/connection'
+import {
+  getConnectionById,
+  saveConnection,
+  deleteConnection,
+  getAllConnections,
+  demoMode,
+} from '../services/storageService'
 import { validateConnection } from '../utils/validation'
+import { applyFieldChange } from '../utils/editConnection'
+import { splitDuplicates } from '../utils/dossier'
 
-const FIELD_LABELS: Partial<Record<keyof ConnectionDraft, string>> = {
-  eanCode: 'EAN-code',
-  product: 'Product',
-  tenaamstelling: 'Tenaamstelling',
-  kvkNumber: 'KvK-nummer',
-  legalForm: 'Rechtsvorm',
-  iban: 'IBAN',
-  authorizedSignatory: 'Tekenbevoegde volgens KvK',
-  telemetryCode: 'Telemetriecode / Meetcode',
-  deliveryStreet: 'Straat (leveringsadres)',
-  deliveryHouseNumber: 'Huisnummer (leveringsadres)',
-  deliveryPostcode: 'Postcode (leveringsadres)',
-  deliveryCity: 'Plaats (leveringsadres)',
-  marketSegment: 'Marktsegment',
+const draftKey = demoMode ? 'demo.manual' : 'impact.manual'
+function resume() {
+  try {
+    return JSON.parse(
+      sessionStorage.getItem(draftKey) || 'null',
+    ) as Draft | null
+  } catch {
+    return null
+  }
 }
-
-export const ConnectionDetailPage = () => {
+export function ConnectionDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const [connection, setConnection] = useState<ConnectionDraft | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [showErrors, setShowErrors] = useState(false)
-  const [notFound, setNotFound] = useState(false)
-
+  const back = useLocation().state?.fromEnergy ? '/beheer' : '/connections'
+  const fresh = !id || ['new', 'nieuw'].includes(id)
+  const [item, setItem] = useState<Draft | null>()
+  const [saving, setSaving] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [show, setShow] = useState(false)
   useEffect(() => {
-    let active = true
-    const load = async () => {
-      setLoading(true)
-      setNotFound(false)
-
-      if (!id || id === 'nieuw' || id === 'new') {
-        if (active) {
-          setConnection(createDraftConnection('MANUAL'))
-          setLoading(false)
-        }
-        return
-      }
-
-      const existing = await getConnectionById(id)
-      if (active) {
-        if (existing) {
-          setConnection(existing)
-        } else {
-          setConnection(createDraftConnection('MANUAL'))
-          setNotFound(true)
-        }
-        setLoading(false)
-      }
-    }
-
-    void load()
+    let alive = true
+    if (fresh) {
+      setItem(resume() ?? createDraftConnection())
+    } else
+      getConnectionById(id).then((c) => {
+        if (alive) setItem(c ?? null)
+      })
     return () => {
-      active = false
+      alive = false
     }
-  }, [id])
-
-  const errors = useMemo(
-    () => (connection ? validateConnection(connection) : {}),
-    [connection],
-  )
-  const errorCount = Object.keys(errors).length
-  const missingFieldLabels = useMemo(
-    () =>
-      Object.keys(errors)
-        .map((field) => FIELD_LABELS[field as keyof ConnectionDraft] ?? field)
-        .slice(0, 6),
-    [errors],
-  )
-
-  const handleChange = (field: keyof ConnectionDraft, value: string | boolean) => {
-    setConnection((prev) => (prev ? applyFieldChange(prev, field, value) : prev))
-  }
-
-  const handleSave = async () => {
-    if (!connection) return
-    setShowErrors(true)
-    if (errorCount > 0) {
-      const proceed = window.confirm(
-        `${errorCount} veld${errorCount === 1 ? '' : 'en'} missen nog informatie of zijn ongeldig. Toch opslaan als incompleet?`,
-      )
-      if (!proceed) {
-        return
-      }
-    }
-    await saveConnection(connection)
-    navigate('/connections')
-  }
-
-  const handleDelete = async () => {
-    if (!id || id === 'nieuw' || id === 'new' || notFound) return
-    if (!window.confirm('Weet je zeker dat je deze aansluiting wilt verwijderen?')) {
-      return
-    }
-    await deleteConnection(id)
-    navigate('/connections')
-  }
-
-  if (loading || !connection) {
+  }, [id, fresh])
+  if (!item)
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500 shadow-sm">
-        Laden...
+      <div className="panel">
+        <p>
+          {item === undefined ? 'Laden…' : 'Deze aansluiting is niet gevonden.'}
+        </p>
+        <Link className="textlink" to="/connections">
+          Naar overzicht
+        </Link>
       </div>
     )
+  const errors = validateConnection(item)
+  const count = Object.keys(errors).length
+  async function save() {
+    if (!item || saving) return
+    setShow(true)
+    if (
+      count &&
+      !confirm(
+        'Er zijn nog ' +
+          count +
+          ' velden om te controleren. Toch als incompleet opslaan?',
+      )
+    )
+      return
+    setSaving(true)
+    try {
+      const existing = (await getAllConnections()).filter(
+        (c) => c.id !== item.id,
+      )
+      if (
+        splitDuplicates([item], existing).duplicates.length &&
+        !confirm(
+          'Deze EAN bestaat al. Toch een kopie opslaan? Bij export gaat één versie mee.',
+        )
+      )
+        return
+      await saveConnection(item)
+      if (fresh) sessionStorage.removeItem(draftKey)
+      navigate(back)
+    } catch {
+      setNotice('Opslaan mislukt. Controleer de beschikbare opslagruimte.')
+    } finally {
+      setSaving(false)
+    }
   }
-
+  async function remove() {
+    if (
+      !item ||
+      !confirm(fresh ? 'Dit concept wissen?' : 'Deze aansluiting verwijderen?')
+    )
+      return
+    if (fresh) {
+      sessionStorage.removeItem(draftKey)
+      setDirty(false)
+      setItem(createDraftConnection())
+      setShow(false)
+      setNotice('')
+    } else {
+      try {
+        await deleteConnection(item.id)
+        navigate(back)
+      } catch {
+        setNotice('Verwijderen mislukt.')
+      }
+    }
+  }
   return (
-    <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">
-              {id === 'nieuw' || id === 'new'
-                ? 'Nieuwe aansluiting'
-                : 'Aansluiting bewerken'}
-            </h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Bron: {connection.source} - Aangemaakt: {connection.createdAt}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <Link
-              to="/connections"
-              className="btn-secondary text-xs"
-            >
-              Terug
-            </Link>
-            <button
-              type="button"
-              onClick={handleSave}
-              className="btn-primary text-xs"
-            >
-              Opslaan
-            </button>
-            {id !== 'nieuw' && id !== 'new' && !notFound && (
-              <button
-                type="button"
-                onClick={handleDelete}
-                className="rounded-full border border-red-200 px-4 py-2 text-xs font-semibold text-red-600 transition hover:border-red-300"
-              >
-                Verwijderen
-              </button>
-            )}
-          </div>
+    <div className="max-w-4xl mx-auto">
+      <Link to={back} className="textlink mb-3">
+        <ArrowLeft size={17} />
+        {back === '/beheer' ? 'Energiebeheer' : 'Overzicht'}
+      </Link>
+      <div className="toolbar">
+        <div>
+          <h1>{fresh ? 'Nieuwe aansluiting' : 'Aansluiting bewerken'}</h1>
+          <p className="break-all">
+            {fresh
+              ? 'Je concept blijft bewaard in dit tabblad.'
+              : item.sourceFile ||
+                'Controleer de gegevens en sla je wijzigingen op.'}
+          </p>
         </div>
-        {notFound && (
-          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            Aansluiting niet gevonden. Er is een nieuwe draft aangemaakt.
-          </div>
-        )}
-        {showErrors && errorCount > 0 && (
-          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {errorCount} veld
-            {errorCount === 1 ? '' : 'en'} missen of zijn onjuist.
-            {missingFieldLabels.length > 0 && (
-              <p className="mt-2 text-xs text-red-700">
-                Controleer: {missingFieldLabels.join(', ')}
-                {errorCount > missingFieldLabels.length ? ', ...' : ''}
-              </p>
-            )}
-          </div>
-        )}
-      </section>
-
+        <button className="quiet danger" disabled={saving} onClick={remove}>
+          <Trash2 size={16} />
+          {fresh ? 'Concept wissen' : 'Verwijderen'}
+        </button>
+      </div>
       <ConnectionForm
-        value={connection}
+        key={item.id}
+        value={item}
         errors={errors}
-        showErrors={showErrors}
-        onChange={handleChange}
+        showErrors={show || !fresh}
+        onChange={(field, v) => {
+          setDirty(true)
+          setItem((prev) => prev && applyFieldChange(prev, field, v))
+        }}
       />
+      {fresh && dirty && <DraftSaver item={item} />}
+      <div className="stickybar panel row mt-5 justify-between">
+        {notice ? (
+          <p role="alert">{notice}</p>
+        ) : count ? (
+          <button
+            className="textlink"
+            onClick={() => {
+              setShow(true)
+              document.getElementById(Object.keys(errors)[0])?.focus()
+            }}
+          >
+            {count} te controleren
+          </button>
+        ) : (
+          <span className="pill good">Compleet</span>
+        )}
+        <button className="btn-primary" disabled={saving} onClick={save}>
+          <Check size={17} />
+          {saving ? 'Opslaan…' : 'Opslaan'}
+        </button>
+      </div>
     </div>
   )
+}
+function DraftSaver({ item }: { item: Draft }) {
+  useEffect(() => {
+    sessionStorage.setItem(draftKey, JSON.stringify(item))
+  }, [item])
+  return null
 }

@@ -9,7 +9,7 @@ import {
 } from '../models/connection'
 import { findReliableEanCodes, hasValidEanChecksum } from '../utils/ean'
 import { mergeByEan } from '../utils/mergeConnections'
-import { normalizeGridOperator, normalizePostcode } from '../utils/normalize'
+import { normalizeDate, normalizeGridOperator, normalizePostcode, normalizeUsage } from '../utils/normalize'
 import { ApiError, apiFetch, readResultStream, withRetry } from './apiClient'
 
 const DETAIL_BATCH = 8
@@ -97,7 +97,7 @@ export const deleteParts = async (parts: UploadedPart[]) => {
 }
 
 export const CUSTOMER_FIELDS = [
-  'tenaamstelling', 'legalName', 'tradeName', 'legalForm', 'kvkNumber', 'vatNumber', 'iban',
+  'tenaamstelling', 'legalForm', 'kvkNumber', 'vatNumber', 'iban',
   'authorizedSignatory', 'authorizedSignatoryRole', 'contactEmail', 'contactPhone', 'website',
   'invoiceEmail', 'invoiceStreet', 'invoiceHouseNumber', 'invoiceHouseNumberAddition',
   'invoicePostcode', 'invoiceCity', 'supplier',
@@ -109,7 +109,8 @@ export const DELIVERY_FIELDS = [
 ] as const
 
 const PLAIN_FIELDS = [
-  ...DELIVERY_FIELDS, 'meterNumber', 'annualUsageNormal', 'annualUsageLow', 'notes',
+  ...DELIVERY_FIELDS, 'meterNumber', 'contractNumber', 'contractEnd', 'annualUsageNormal',
+  'annualUsageLow', 'notes',
 ] as const
 
 const pickEnum = <T extends string>(value: unknown, options: readonly T[]): T =>
@@ -131,7 +132,7 @@ export const toConnection = (
     ownName && fields.tenaamstelling && compact(ownName) !== compact(fields.tenaamstelling)
   if (differentParty) {
     for (const field of [
-      'legalName', 'tradeName', 'legalForm', 'kvkNumber', 'vatNumber', 'iban',
+      'legalForm', 'kvkNumber', 'vatNumber', 'iban',
       'authorizedSignatory', 'authorizedSignatoryRole',
     ]) {
       fields[field] = ''
@@ -144,6 +145,9 @@ export const toConnection = (
 
   fields.kvkNumber = digitsOf(fields.kvkNumber)
   fields.iban = compact(fields.iban)
+  fields.contractEnd = normalizeDate(fields.contractEnd)
+  fields.annualUsageNormal = normalizeUsage(fields.annualUsageNormal)
+  fields.annualUsageLow = normalizeUsage(fields.annualUsageLow)
   fields.supplier = cleanSupplier(fields.supplier)
   fields.deliveryPostcode = normalizePostcode(fields.deliveryPostcode)
   fields.invoicePostcode = normalizePostcode(fields.invoicePostcode)

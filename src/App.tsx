@@ -1,40 +1,49 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import { AccessGate } from './components/AccessGate'
 import { AppShell } from './components/AppShell'
-import { ConnectionDetailPage } from './pages/ConnectionDetailPage'
+const ConnectionDetailPage = lazy(() =>
+  import('./pages/ConnectionDetailPage').then((m) => ({
+    default: m.ConnectionDetailPage,
+  })),
+)
+const EnergyPage = lazy(() => import('./pages/EnergyPage'))
+const ExportPage = lazy(() =>
+  import('./pages/ExportPage').then((m) => ({ default: m.ExportPage })),
+)
 import { HomePage } from './pages/HomePage'
 import { OverviewPage } from './pages/OverviewPage'
-import { ReviewPage } from './pages/ReviewPage'
-import { UploadPage } from './pages/UploadPage'
-
-// Deze pagina's laden zware bibliotheken; alleen ophalen als ze nodig zijn.
-const OcrPreviewPage = lazy(() =>
-  import('./pages/OcrPreviewPage').then((module) => ({ default: module.OcrPreviewPage })),
+const ReviewPage = lazy(() =>
+  import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage })),
 )
-const ExportPage = lazy(() =>
-  import('./pages/ExportPage').then((module) => ({ default: module.ExportPage })),
+const UploadPage = lazy(() =>
+  import('./pages/UploadPage').then((m) => ({ default: m.UploadPage })),
 )
 
 function App() {
   return (
+    <AccessGate>
     <AppShell>
-      <AccessGate>
-        <Suspense fallback={<p className="p-6 text-sm text-slate-500">Laden...</p>}>
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/upload" element={<UploadPage />} />
-            <Route path="/ocr-preview" element={<OcrPreviewPage />} />
-            <Route path="/controle" element={<ReviewPage />} />
-            <Route path="/connections" element={<OverviewPage />} />
-            <Route path="/connections/:id" element={<ConnectionDetailPage />} />
-            <Route path="/export" element={<ExportPage />} />
-            <Route path="/overzicht" element={<OverviewPage />} />
-            <Route path="/aansluiting/:id" element={<ConnectionDetailPage />} />
-          </Routes>
-        </Suspense>
-      </AccessGate>
+      <Suspense fallback={<p role="status">Even laden…</p>}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/upload" element={<UploadPage />} />
+          <Route
+            path="/ocr-preview"
+            element={<Navigate to="/upload" replace />}
+          />
+          <Route path="/controle" element={<ReviewPage />} />
+          <Route path="/connections" element={<OverviewPage />} />
+          <Route path="/connections/:id" element={<ConnectionDetailPage />} />
+          <Route path="/beheer" element={<EnergyPage />} />
+          <Route path="/export" element={<ExportPage />} />
+          <Route path="/overzicht" element={<OverviewPage />} />
+          <Route path="/aansluiting/:id" element={<ConnectionDetailPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
     </AppShell>
+    </AccessGate>
   )
 }
 

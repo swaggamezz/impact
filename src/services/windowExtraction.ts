@@ -186,7 +186,7 @@ const editDistance = (a: string, b: string) => {
 const SCAN_HINT =
   'Lees elke EAN-code cijfer voor cijfer; elke code heeft precies 18 cijfers. Is een cel leeg, dan is er geen EAN en dus geen aansluiting.'
 const COMPARED_FIELDS = [
-  ...DELIVERY_FIELDS, 'product', 'gridOperator', 'meterNumber', 'annualUsageNormal', 'annualUsageLow',
+  ...DELIVERY_FIELDS, 'product', 'gridOperator', 'meterNumber', 'contractEnd', 'annualUsageNormal', 'annualUsageLow',
 ] as const
 
 const eanOf = (raw: RawRecord) => str(raw.eanCode).replace(/\D/g, '')
@@ -326,7 +326,7 @@ export const extractInWindows = async (
   // Klantgegevens staan vaak alleen op de eerste pagina en gelden voor het hele document.
   const customers = answers.map(({ data }) => {
     const customer = data.customer as RawRecord
-    const name = str(customer.tenaamstelling) || str(customer.legalName) || str(customer.tradeName)
+    const name = str(customer.tenaamstelling)
     return { ...customer, tenaamstelling: name } as RawRecord
   })
   const main: RawRecord = {}

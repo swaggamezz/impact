@@ -1,12 +1,14 @@
+import { unitFor } from '../utils/energy'
 import { jsPDF } from 'jspdf'
 import * as XLSX from 'xlsx'
 import type { ConnectionDraft } from '../models/connection'
-import { validateConnection } from '../utils/validation'
+import {
+  validateConnection,
+  validateConnectionWarnings,
+} from '../utils/validation'
 
 const EXPORT_COLUMNS: Array<{ key: string; label: string }> = [
   { key: 'tenaamstelling', label: 'Tenaamstelling' },
-  { key: 'legalName', label: 'Juridische naam' },
-  { key: 'tradeName', label: 'Handelsnaam' },
   { key: 'kvkNumber', label: 'KvK' },
   { key: 'legalForm', label: 'Rechtsvorm' },
   { key: 'companyActive', label: 'Status bedrijf' },
@@ -38,13 +40,19 @@ const EXPORT_COLUMNS: Array<{ key: string; label: string }> = [
   { key: 'invoiceCity', label: 'Plaats factuur' },
   { key: 'supplier', label: 'Leverancier' },
   { key: 'department', label: 'Afdeling' },
-  { key: 'annualUsageNormal', label: 'Jaarverbruik hoog' },
+  { key: 'contractNumber', label: 'Contractnummer' },
+  { key: 'contractEnd', label: 'Einddatum contract' },
+  { key: 'unit', label: 'Eenheid verbruik' },
+  { key: 'annualUsageNormal', label: 'Jaarverbruik normaal of enkel' },
   { key: 'annualUsageLow', label: 'Jaarverbruik laag' },
   { key: 'status', label: 'Status' },
   { key: 'addressWarning', label: 'Adreswaarschuwing' },
   { key: 'notes', label: 'Notities' },
   { key: 'createdAt', label: 'Aangemaakt' },
   { key: 'source', label: 'Bron' },
+  { key: 'sourceFile', label: 'Bestandsnaam' },
+  { key: 'uploadedAt', label: 'Geüpload' },
+  { key: 'warnings', label: 'Aandachtspunten' },
 ]
 
 const normalizeValue = (value: unknown) => {
@@ -59,11 +67,7 @@ const COMPANY_ACTIVE_LABELS: Record<string, string> = {
 }
 
 const isInvoiceSameAsDelivery = (connection: ConnectionDraft) =>
-  connection.invoiceSameAsDelivery !== false ||
-  (!connection.invoiceStreet &&
-    !connection.invoiceHouseNumber &&
-    !connection.invoicePostcode &&
-    !connection.invoiceCity)
+  connection.invoiceSameAsDelivery !== false
 
 const formatAddress = (
   street?: string,
@@ -89,6 +93,10 @@ const getExportValue = (connection: ConnectionDraft, key: string) => {
   const invoiceSame = isInvoiceSameAsDelivery(connection)
 
   switch (key) {
+    case 'unit':
+      return unitFor(connection)
+    case 'warnings':
+      return Object.values(validateConnectionWarnings(connection)).join(' | ')
     case 'companyActive': {
       const raw = connection.companyActive
       if (!raw) return ''
@@ -107,7 +115,9 @@ const getExportValue = (connection: ConnectionDraft, key: string) => {
         ? connection.deliveryHouseNumberAddition
         : connection.invoiceHouseNumberAddition
     case 'invoicePostcode':
-      return invoiceSame ? connection.deliveryPostcode : connection.invoicePostcode
+      return invoiceSame
+        ? connection.deliveryPostcode
+        : connection.invoicePostcode
     case 'invoiceCity':
       return invoiceSame ? connection.deliveryCity : connection.invoiceCity
     default:
@@ -123,19 +133,22 @@ const buildRows = (connections: ConnectionDraft[]) =>
   )
 
 const escapeCsvValue = (value: string, delimiter: string) => {
+  if (/^[=+@-]/.test(value)) value = "'" + value
   if (value.includes('"')) {
     value = value.replace(/"/g, '""')
   }
-  if (value.includes(delimiter) || value.includes('\n') || value.includes('\r')) {
+  if (
+    value.includes('"') ||
+    value.includes(delimiter) ||
+    value.includes('\n') ||
+    value.includes('\r')
+  ) {
     return `"${value}"`
   }
   return value
 }
 
-export const buildCsv = (
-  connections: ConnectionDraft[],
-  delimiter = ';',
-) => {
+export const buildCsv = (connections: ConnectionDraft[], delimiter = ';') => {
   const headerRow = EXPORT_COLUMNS.map((column) => column.label)
   const dataRows = buildRows(connections)
   const rows = [headerRow, ...dataRows].map((row) =>
@@ -150,7 +163,7 @@ export const downloadBlob = (blob: Blob, filename: string) => {
   link.href = url
   link.download = filename
   link.click()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 20000)
 }
 
 export const createCsvBlob = (connections: ConnectionDraft[]) => {
@@ -208,11 +221,7 @@ const buildPdfDocument = (connections: ConnectionDraft[]) => {
     doc.text('Intake export aansluitingen', margin + 96, 28)
     doc.setTextColor(15, 23, 42)
     doc.setFontSize(9)
-    doc.text(
-      `Aangemaakt: ${exportTimestamp}`,
-      margin,
-      58,
-    )
+    doc.text(`Aangemaakt: ${exportTimestamp}`, margin, 58)
     doc.text(
       `Totaal: ${connections.length}  |  Incompleet: ${incompleteCount}`,
       margin,
@@ -233,13 +242,18 @@ const buildPdfDocument = (connections: ConnectionDraft[]) => {
   const drawField = (label: string, rawValue: string) => {
     const value = rawValue.trim() ? rawValue : '-'
     const wrapped = doc.splitTextToSize(value, valueWidth) as string[]
-    const blockHeight = Math.max(lineHeight, wrapped.length * lineHeight) + 2
-    ensurePageSpace(blockHeight + 2)
-    doc.setFont('helvetica', 'bold')
-    doc.text(label, margin + 8, cursorY)
-    doc.setFont('helvetica', 'normal')
-    doc.text(wrapped, margin + labelWidth, cursorY)
-    cursorY += blockHeight
+    for (const [i, line] of wrapped.entries()) {
+      ensurePageSpace(lineHeight)
+      doc.setFontSize(10)
+      if (!i) {
+        doc.setFont('helvetica', 'bold')
+        doc.text(label, margin + 8, cursorY)
+      }
+      doc.setFont('helvetica', 'normal')
+      doc.text(line, margin + labelWidth, cursorY)
+      cursorY += lineHeight
+    }
+    cursorY += 2
   }
 
   for (let index = 0; index < connections.length; index += 1) {
@@ -263,10 +277,7 @@ const buildPdfDocument = (connections: ConnectionDraft[]) => {
         )
 
     const fields: Array<[string, string]> = [
-      ['Aansluiting', `#${index + 1}`],
       ['Tenaamstelling', normalizeValue(connection.tenaamstelling)],
-      ['Juridische naam', normalizeValue(connection.legalName)],
-      ['Handelsnaam', normalizeValue(connection.tradeName)],
       ['Rechtsvorm', normalizeValue(connection.legalForm)],
       [
         'Status bedrijf',
@@ -292,57 +303,74 @@ const buildPdfDocument = (connections: ConnectionDraft[]) => {
       ['Leveringsadres', deliveryAddress],
       ['Factuuradres', invoiceAddress],
       ['Afdeling', normalizeValue(connection.department)],
-      ['Jaarverbruik hoog', normalizeValue(connection.annualUsageNormal)],
-      ['Jaarverbruik laag', normalizeValue(connection.annualUsageLow)],
+      ['Contractnummer', normalizeValue(connection.contractNumber)],
+      ['Einddatum contract', normalizeValue(connection.contractEnd)],
+      [
+        'Jaarverbruik normaal',
+        [
+          connection.annualUsageNormal,
+          connection.annualUsageNormal && unitFor(connection),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      ],
+      [
+        'Jaarverbruik laag',
+        [
+          connection.annualUsageLow,
+          connection.annualUsageLow && unitFor(connection),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      ],
       ['Status', normalizeValue(connection.status)],
-      ['Adreswaarschuwing', normalizeValue(connection.addressWarning)],
+      ['Bestandsnaam', normalizeValue(connection.sourceFile)],
+      ['Geüpload', normalizeValue(connection.uploadedAt)],
+      [
+        'Aandachtspunten',
+        normalizeValue(getExportValue(connection, 'warnings')),
+      ],
       ['Notities', normalizeValue(connection.notes)],
       ['Bron', normalizeValue(connection.source)],
       ['Aangemaakt', normalizeValue(connection.createdAt)],
     ]
 
-    const estimatedHeight =
-      34 +
-      fields.reduce((height, [, rawValue]) => {
-        const value = rawValue.trim() ? rawValue : '-'
-        const wrapped = doc.splitTextToSize(value, valueWidth) as string[]
-        const blockHeight = Math.max(lineHeight, wrapped.length * lineHeight) + 2
-        return height + blockHeight
-      }, 0) +
-      16
-    ensurePageSpace(estimatedHeight)
-    doc.setFillColor(241, 245, 249)
-    doc.roundedRect(
-      margin,
-      cursorY - 16,
-      pageWidth - margin * 2,
-      estimatedHeight,
-      8,
-      8,
-      'F',
-    )
-    doc.setDrawColor(203, 213, 225)
-    doc.roundedRect(
-      margin,
-      cursorY - 16,
-      pageWidth - margin * 2,
-      estimatedHeight,
-      8,
-      8,
-      'S',
-    )
-
+    if (index > 0) {
+      doc.addPage()
+      drawDocumentHeader()
+      cursorY = margin + headerHeight
+    }
     doc.setFont('helvetica', 'bold')
-    doc.setFontSize(11)
-    doc.text(`Aansluiting ${index + 1}`, margin + 8, cursorY)
-    cursorY += 16
-    doc.setFontSize(10)
-
+    doc.setFontSize(13)
+    doc.text(
+      'Aansluiting ' +
+        (index + 1) +
+        '   /   ' +
+        (Object.keys(validateConnection(connection)).length
+          ? 'Incompleet'
+          : 'Compleet'),
+      margin,
+      cursorY,
+    )
+    cursorY += 28
+    const headings: Record<string, string> = {
+      Tenaamstelling: 'Bedrijf en facturatie',
+      EAN: 'Energiegegevens',
+      Leveringsadres: 'Adressen',
+      Bestandsnaam: 'Herkomst en controle',
+    }
     for (const [label, value] of fields) {
+      if (headings[label]) {
+        ensurePageSpace(43)
+        doc.setFillColor(225, 246, 240)
+        doc.rect(margin, cursorY - 13, pageWidth - margin * 2, 19, 'F')
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(10)
+        doc.text(headings[label], margin + 8, cursorY)
+        cursorY += 20
+      }
       drawField(label, value)
     }
-
-    cursorY += 12
   }
 
   return doc

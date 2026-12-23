@@ -36,8 +36,6 @@ export interface Connection {
   eanCode: string
   product: ConnectionProduct
   tenaamstelling: string
-  legalName?: string
-  tradeName?: string
   companyActive?: CompanyActive
   kvkNumber: string
   iban: string
@@ -67,6 +65,8 @@ export interface Connection {
   supplier?: string
   marketSegment: MarketSegment
   meterNumber?: string
+  contractNumber?: string
+  contractEnd?: string
   annualUsageNormal?: string
   annualUsageLow?: string
   status?: string
@@ -79,6 +79,9 @@ export interface Connection {
   /** Letterlijk citaat uit het document. */
   evidence?: string
   createdAt: string
+  kvkChecked?: boolean
+  sourceFile?: string
+  uploadedAt?: string
   source: ConnectionSource
 }
 

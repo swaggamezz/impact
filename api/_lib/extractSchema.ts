@@ -19,8 +19,6 @@ const object = (properties: Record<string, unknown>, description?: string) => ({
 
 const customerProperties = {
   tenaamstelling: text('Naam van de klant/contractant zoals op het document'),
-  legalName: text('Statutaire naam, alleen als die apart vermeld staat'),
-  tradeName: text('Handelsnaam, alleen als die apart vermeld staat'),
   legalForm: text('Rechtsvorm, bijv. BV, VOF, Stichting'),
   kvkNumber: text('KvK-nummer van de klant, 8 cijfers. Nooit dat van de leverancier'),
   vatNumber: text('BTW-nummer van de klant. Nooit dat van de leverancier'),
@@ -56,6 +54,8 @@ const connectionProperties = {
   meterNumber: text('Meternummer'),
   telemetryCode: text('Telemetriecode of meetcode'),
   telemetryType: { type: 'string', enum: TELEMETRY_TYPES },
+  contractNumber: text('Contractnummer bij de energieleverancier'),
+  contractEnd: text('Einddatum van het leveringscontract als JJJJ-MM-DD'),
   annualUsageNormal: text('Jaarverbruik hoog/normaal of totaal, met eenheid, bijv. "12500 kWh"'),
   annualUsageLow: text('Jaarverbruik laag/dal, met eenheid'),
   notes: text('Korte opmerking voor de controleur, alleen als er iets bijzonders is'),
@@ -127,6 +127,7 @@ Afleiden mag alleen hier
 - marketSegment: neem KV/GV over als het er staat. Anders: aansluitwaarde t/m 3x80A of t/m G25 is KV, daarboven GV. Verder "Onbekend".
 - telemetryType: alleen als slimme meter, maand-, jaar- of kwartierbemeten genoemd wordt.
 - annualUsageNormal en annualUsageLow: alleen een echt of verwacht jaarverbruik, geen maandverbruik en geen meterstand.
+- contractEnd: alleen een genoemde einddatum van het contract, als JJJJ-MM-DD. Nooit een factuurdatum, vervaldatum van een factuur of einde van een verbruiksperiode. Reken geen datum uit.
 - Heb je iets afgeleid, zet dat veld in uncertainFields.
 
 Uitvoer
@@ -134,13 +135,13 @@ Uitvoer
 - connections bevat alleen de aansluitingen waar de opdracht om vraagt.`
 
 export const COLUMN_FIELDS = [
-  'eanCode', 'product', 'tenaamstelling', 'legalName', 'tradeName', 'kvkNumber', 'iban',
+  'eanCode', 'product', 'tenaamstelling', 'kvkNumber', 'iban',
   'authorizedSignatory', 'authorizedSignatoryRole', 'legalForm', 'contactEmail', 'contactPhone',
   'website', 'invoiceEmail', 'vatNumber', 'department', 'deliveryStreet', 'deliveryHouseNumber',
   'deliveryHouseNumberAddition', 'deliveryPostcode', 'deliveryCity', 'invoiceStreet',
   'invoiceHouseNumber', 'invoiceHouseNumberAddition', 'invoicePostcode', 'invoiceCity',
   'gridOperator', 'supplier', 'marketSegment', 'telemetryCode', 'telemetryType', 'meterNumber',
-  'annualUsageNormal', 'annualUsageLow', 'notes',
+  'contractNumber', 'contractEnd', 'annualUsageNormal', 'annualUsageLow', 'notes',
 ] as const
 
 export const COLUMNS_SCHEMA = object({

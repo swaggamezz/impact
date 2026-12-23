@@ -13,7 +13,9 @@ const ACCESS_HEADER = 'x-access-code'
 
 const RATE_LIMIT_WINDOW_MS = 60_000
 const RATE_LIMIT_MAX_REQUESTS = 600
-const MAX_FAILED_CODES = 20
+// Een pincode van 4 cijfers is snel geraden; daarom na 5 fouten een kwartier dicht.
+const FAILED_CODE_WINDOW_MS = 15 * 60_000
+const MAX_FAILED_CODES = 5
 const requestCounts = new Map<string, { count: number; resetAt: number }>()
 const failedCodes = new Map<string, { count: number; resetAt: number }>()
 
@@ -27,6 +29,7 @@ const getClientIp = (request: Request) =>
 const increment = (
   store: Map<string, { count: number; resetAt: number }>,
   key: string,
+  windowMs = RATE_LIMIT_WINDOW_MS,
 ) => {
   const now = Date.now()
   if (store.size > 5000) {
@@ -36,7 +39,7 @@ const increment = (
   }
   const existing = store.get(key)
   if (!existing || now > existing.resetAt) {
-    store.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS })
+    store.set(key, { count: 1, resetAt: now + windowMs })
     return 1
   }
   existing.count += 1
@@ -82,8 +85,11 @@ export const checkAccess = (request: Request): AccessState => {
   }
   provided = provided.trim()
   if (!provided) return 'missing'
-  if (safeEqual(provided, expected)) return 'ok'
-  increment(failedCodes, ip)
+  if (safeEqual(provided, expected)) {
+    failedCodes.delete(ip)
+    return 'ok'
+  }
+  increment(failedCodes, ip, FAILED_CODE_WINDOW_MS)
   return 'invalid'
 }
 
@@ -106,7 +112,7 @@ export const guard = (request: Request, methods: string[]) => {
   if (access === 'blocked') {
     return json(403, {
       code: 'access_blocked',
-      error: 'Te vaak een verkeerde toegangscode. Wacht een minuut.',
+      error: 'Te vaak een verkeerde pincode. Wacht een kwartier.',
     })
   }
   return json(401, { code: 'access_denied', error: 'Toegangscode ontbreekt of klopt niet.' })

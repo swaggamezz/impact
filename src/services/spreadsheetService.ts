@@ -5,7 +5,7 @@ import {
   type Connection,
   type ConnectionDraft,
 } from '../models/connection'
-import { normalizeGridOperator, normalizePostcode } from '../utils/normalize'
+import { normalizeDate, normalizeGridOperator, normalizePostcode, normalizeUsage } from '../utils/normalize'
 import { mapColumnsWithAi } from './aiExtraction'
 import { isAbortError } from './apiClient'
 import {
@@ -54,7 +54,7 @@ const readWorkbook = (data: ArrayBuffer): Sheet[] => {
           const lossy = Math.abs(cell.v) >= 1e15
           const text = Number.isInteger(cell.v)
             ? cell.v.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 0 })
-            : String(cell.v)
+            : String(cell.v).replace('.', ',')
           row.push({ text, lossy })
         } else {
           row.push({ text: String(cell.v).trim(), lossy: false })
@@ -141,6 +141,11 @@ const normalizeCell = (field: Field, value: string): string | boolean => {
       return normalizeTelemetryCode(value)
     case 'iban':
       return normalizeIban(value)
+    case 'contractEnd':
+      return normalizeDate(value)
+    case 'annualUsageNormal':
+    case 'annualUsageLow':
+      return normalizeUsage(value)
     case 'gridOperator':
       return normalizeGridOperator(value)
     case 'companyActive':

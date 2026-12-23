@@ -176,7 +176,7 @@ const processPdf = async (file: File, options: ProcessOptions): Promise<ProcessR
 }
 
 const SHARED_FIELDS = [
-  'legalName', 'tradeName', 'legalForm', 'kvkNumber', 'vatNumber', 'iban', 'authorizedSignatory',
+  'legalForm', 'kvkNumber', 'vatNumber', 'iban', 'authorizedSignatory',
   'authorizedSignatoryRole', 'contactEmail', 'contactPhone', 'invoiceEmail', 'supplier',
 ] as const
 

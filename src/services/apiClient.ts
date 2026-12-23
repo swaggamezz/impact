@@ -163,9 +163,11 @@ export type SessionState = {
   kvkTestMode?: boolean
 }
 
-let aiProvider: SessionState['aiProvider']
+let current: SessionState | null = null
+/** Wat de server bij het openen van de app meldde. */
+export const currentSession = () => current
 /** Groq heeft geen bestandsopslag en kleine limieten; dan lezen we per paar pagina's. */
-export const usesPageWindows = () => aiProvider === 'groq'
+export const usesPageWindows = () => current?.aiProvider === 'groq'
 
 /** null betekent: er is geen server (statische hosting). */
 export const getSession = async (code?: string): Promise<SessionState | null> => {
@@ -173,8 +175,8 @@ export const getSession = async (code?: string): Promise<SessionState | null> =>
     const response = await fetch('/api/session', { headers: accessHeaders(code) })
     if (!response.ok) return null
     const data = (await response.json()) as Partial<SessionState>
-    aiProvider = data.aiProvider
-    return typeof data.access === 'string' ? (data as SessionState) : null
+    current = typeof data.access === 'string' ? (data as SessionState) : null
+    return current
   } catch {
     return null
   }

@@ -46,15 +46,9 @@ const LABEL_ALIASES: Partial<Record<ConnectionField, string[]>> = {
     'klant',
     'naam klant',
     'naam',
-  ],
-  legalName: [
     'juridische naam',
-    'legal name',
     'statutaire naam',
-  ],
-  tradeName: [
     'handelsnaam',
-    'trade name',
   ],
   companyActive: [
     'status bedrijf',
@@ -114,7 +108,9 @@ const LABEL_ALIASES: Partial<Record<ConnectionField, string[]>> = {
   ],
   telemetryType: ['telemetrie', 'telemetry', 'telemetrie type', 'telemetrie aanwezig'],
   meterNumber: ['meternummer', 'meter nummer', 'meter nr', 'meternr'],
-  annualUsageNormal: ['jaarverbruik', 'verbruik', 'sjv', 'standaard jaarverbruik', 'jaarverbruik hoog', 'jaarverbruik normaal', 'verbruik hoog', 'jaargebruik hoog'],
+  contractNumber: ['contractnummer', 'contractnr', 'contract nummer', 'contract nr'],
+  contractEnd: ['einddatum contract', 'contracteinddatum', 'einddatum', 'einddatum levering', 'contract tot', 'einde contract'],
+  annualUsageNormal: ['jaarverbruik', 'verbruik', 'sjv', 'standaard jaarverbruik', 'jaarverbruik hoog', 'jaarverbruik normaal', 'verbruik hoog', 'jaargebruik hoog', 'jaarverbruik normaal of enkel'],
   annualUsageLow: ['jaarverbruik laag', 'verbruik laag', 'jaargebruik laag'],
   status: ['status', 'fase'],
   notes: ['notities', 'opmerking', 'remarks', 'opmerkingen'],

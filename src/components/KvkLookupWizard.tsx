@@ -1,3 +1,4 @@
+import { currentSession } from '../services/apiClient'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getKvkProfile, searchKvk } from '../services/kvkService'
 import type {
@@ -36,7 +37,9 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
   const [results, setResults] = useState<KvkSearchItem[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [selectedProfile, setSelectedProfile] = useState<KvkProfile | null>(null)
+  const [selectedProfile, setSelectedProfile] = useState<KvkProfile | null>(
+    null,
+  )
   const [profileError, setProfileError] = useState<string | null>(null)
   const [profileLoading, setProfileLoading] = useState(false)
   const [successHint, setSuccessHint] = useState<string | null>(null)
@@ -51,6 +54,7 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
 
     const trimmed = query.trim()
     if (!trimmed) {
+      setLoading(false)
       setResults([])
       setError(null)
       return
@@ -63,6 +67,7 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
 
     const controller = new AbortController()
     abortRef.current = controller
+    setResults([])
     setLoading(true)
     setError(null)
 
@@ -110,6 +115,8 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
   const handleApply = () => {
     if (!selectedProfile) return
     onApply(selectedProfile, primarySignatory)
+    setOpen(false)
+    setStep('search')
     setSuccessHint(
       'Gegevens automatisch ingevuld via KVK - je kunt dit aanpassen.',
     )
@@ -128,7 +135,9 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
             Afsluiter via KVK
           </h3>
           <p className="text-xs text-slate-600">
-            Zoek bedrijf en vul gegevens automatisch in.
+            {currentSession()?.kvkTestMode
+              ? 'Testversie met fictieve bedrijven.'
+              : 'Zoek je bedrijf en vul de gegevens automatisch in.'}
           </p>
         </div>
         <button
@@ -145,6 +154,11 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
         </button>
       </div>
 
+      {!open && hintVisible && (
+        <p role="status" className="text-sm text-emerald-700 mt-2">
+          {successHint}
+        </p>
+      )}
       {open && (
         <div className="mt-4 space-y-4">
           {step === 'search' && (
@@ -180,6 +194,7 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
                         <span className="text-slate-500">
                           KvK {item.kvkNumber || '-'}
                           {item.city ? ` - ${item.city}` : ''}
+                          {item.active === 'inactive' && ' · Niet actief'}
                         </span>
                       </button>
                     </li>
@@ -205,6 +220,7 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
                     </p>
                     <p className="text-slate-500">
                       KvK {selectedProfile.kvkNumber}
+                      {selectedProfile.companyActive === 'inactive' && ' · Niet actief'}
                     </p>
                   </div>
                   <div className="space-y-1">

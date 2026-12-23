@@ -1,0 +1,303 @@
+.energy h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 21px;
+}
+.energy h2 svg,
+.site svg,
+.deadline svg {
+  color: var(--brand);
+  flex-shrink: 0;
+}
+.energy :target {
+  scroll-margin: 20px;
+  outline: 2px solid #009b84;
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+.portfolio {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5%;
+  background:
+    radial-gradient(ellipse at 92% -20%, #158c82, transparent 58%),
+    linear-gradient(110deg, #083443, #005657);
+  color: white;
+  padding: 28px 5%;
+  border-radius: 24px;
+}
+.mix,
+.metrics {
+  display: flex;
+  align-items: center;
+  gap: 10%;
+}
+.mixcopy {
+  flex: 1;
+}
+.mixcopy h2 {
+  color: white;
+  margin-bottom: 12px;
+}
+.mixcopy div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 6px;
+  color: #edfffc;
+  font-size: 14px;
+}
+.mixcopy i {
+  width: 10px;
+  height: 10px;
+  border-radius: 4px;
+}
+.mixcopy strong {
+  margin-left: auto;
+}
+.portfolio-mix-chart {
+  position: relative;
+  width: min(45%, 175px);
+  display: grid;
+  place-items: center;
+}
+.portfolio-mix-chart svg {
+  transform: rotate(-90deg);
+  width: 100%;
+  height: auto;
+}
+.portfolio-mix-chart div {
+  position: absolute;
+  text-align: center;
+}
+.portfolio-mix-chart b,
+.metrics b {
+  display: block;
+  color: white;
+  font: 800 38px/1.2 Manrope;
+}
+.portfolio-mix-chart span {
+  font-size: 12px;
+  color: #d4ede8;
+}
+.metrics {
+  align-items: stretch;
+  gap: 16px;
+  padding: 4px 0;
+}
+.metrics a {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+  font-size: 14px;
+  color: #e3fcf4;
+  border-radius: 18px;
+  border: 1px solid #dcfffa33;
+  background: #ffffff0d;
+  padding: 20px;
+}
+.metrics a:hover {
+  background: #ffffff1a;
+}
+.metrics a svg:first-child {
+  color: #bcf877;
+  margin-bottom: 12px;
+}
+.metrics a svg:last-child {
+  position: absolute;
+  top: 15px;
+  right: 15px;
+  width: 18px;
+}
+.energy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin: 20px 0;
+}
+.energy .row {
+  gap: 4px;
+}
+.energy .filter {
+  padding: 10px;
+  font-size: 13px;
+}
+.total {
+  font: 800 36px/1.25 Manrope;
+  letter-spacing: -0.04em;
+}
+.total small {
+  font-size: 18px;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+.bars a {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  font-size: 14px;
+  margin: 16px 0;
+  padding: 5px 0;
+}
+.bars a:hover,
+.deadline:hover,
+.site a:hover {
+  color: var(--brand);
+  background: #f4faf9;
+}
+.bars a > div {
+  grid-column: span 2;
+  background: #edf3f7;
+}
+.bars a div {
+  border-radius: 6px;
+  height: 10px;
+}
+.bars a div div {
+  background: linear-gradient(90deg, #00867a, #61c4a0);
+}
+.deadline,
+.site,
+.site > div > a {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.deadline {
+  grid-template-columns: 1fr auto auto;
+}
+.deadline p,
+.site p,
+.site small {
+  font-size: 13px;
+  color: var(--muted);
+  display: block;
+}
+.deadline > div + div {
+  text-align: right;
+}
+.agenda {
+  background: #eff8f6;
+  padding: 14px;
+  border-radius: 14px;
+  margin-top: 14px;
+}
+.agenda p {
+  font-size: 12px;
+  margin-top: 6px;
+}
+.site {
+  grid-template-columns: 1fr 2fr auto;
+  gap: 26px;
+}
+.site > div > a {
+  grid-template-columns: auto 1fr auto auto;
+}
+.site > div > a:first-child {
+  border-top: 0;
+}
+.site > div > a span:last-of-type {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 900px) {
+  .portfolio {
+    gap: 4%;
+    padding: 22px;
+  }
+  .metrics a {
+    padding: 12px;
+  }
+  .energy-grid {
+    gap: 14px;
+  }
+  .energy .filter {
+    font-size: 12px;
+    padding: 9px 6px;
+  }
+  .energy h2 {
+    font-size: 19px;
+  }
+}
+@media (max-width: 780px) {
+  .energy-grid,
+  .portfolio {
+    grid-template-columns: 100%;
+    gap: 16px;
+  }
+  .portfolio {
+    padding: 20px;
+  }
+  .metrics {
+    gap: 10px;
+  }
+  .metrics a {
+    font-size: 12px;
+    justify-content: start;
+    padding: 14px;
+  }
+  .metrics svg {
+    width: 19px;
+  }
+  .metrics a svg:last-child {
+    right: 10px;
+    top: 10px;
+  }
+  .metrics a svg:first-child {
+    margin-bottom: 5px;
+  }
+  .portfolio-mix-chart b,
+  .metrics b {
+    font-size: 29px;
+  }
+  .portfolio-mix-chart span {
+    font-size: 10px;
+  }
+  .mix {
+    gap: 7%;
+  }
+  .mixcopy div {
+    font-size: 13px;
+    margin-top: 4px;
+  }
+  .site {
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+  }
+  .site > div + div {
+    grid-column: span 2;
+    grid-row: 2;
+  }
+  .site > div > a {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .site small {
+    font-size: 10px;
+  }
+  .energy .filter {
+    padding: 9px 6px;
+  }
+  .energy .row {
+    gap: 3px;
+  }
+  .energy-grid {
+    margin: 16px 0;
+  }
+  .deadline {
+    gap: 6px;
+    font-size: 13px;
+  }
+  .deadline p {
+    font-size: 12px;
+  }
+  .portfolio-mix-chart {
+    max-width: 145px;
+  }
+}

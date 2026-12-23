@@ -11,17 +11,12 @@ export const buildKvkPatch = (
 ): Partial<ConnectionDraft> => {
   const patch: Partial<ConnectionDraft> = {
     kvkNumber: profile.kvkNumber,
+    kvkChecked: true,
   }
 
   const name = profile.legalName || profile.tradeName
   if (name) {
     patch.tenaamstelling = name
-  }
-  if (profile.legalName) {
-    patch.legalName = profile.legalName
-  }
-  if (profile.tradeName || profile.tradeNames?.length) {
-    patch.tradeName = profile.tradeName ?? profile.tradeNames?.[0]
   }
   if (profile.legalForm) {
     patch.legalForm = profile.legalForm
