@@ -15,8 +15,6 @@ import {
 } from './_lib/extractSchema.js'
 import { guard, json } from './_lib/http.js'
 
-export const config = { runtime: 'edge' }
-
 const MAX_TEXT_CHARS = 1_200_000
 const MAX_PARTS = 120
 const MAX_DETAIL_ITEMS = 12
@@ -197,7 +195,8 @@ const runExtraction = async (
   }
   if (message.stop_reason !== 'end_turn') return { failure: incomplete }
 
-  const text = message.content.filter((block) => block.type === 'text').at(-1)?.text
+  const texts = message.content.filter((block) => block.type === 'text')
+  const text = texts[texts.length - 1]?.text
   try {
     return { data: JSON.parse(text ?? '') }
   } catch {
@@ -209,7 +208,7 @@ const runExtraction = async (
  * Antwoordt met NDJSON: eerst {type:"ping"}-regels zodat de verbinding open
  * blijft bij lange documenten, daarna één {type:"result"} of {type:"error"}.
  */
-export default async function handler(request: Request) {
+async function handler(request: Request) {
   const denied = guard(request, ['POST'])
   if (denied) return denied
   if (!hasApiKey()) {
@@ -267,3 +266,6 @@ export default async function handler(request: Request) {
     },
   })
 }
+
+// Node-functie op Vercel; de Edge-runtime ondersteunt de AI-SDK niet.
+export default { fetch: handler }

@@ -14,12 +14,7 @@ type KvkSearchItem = {
 
 const FETCH_TIMEOUT_MS = 8000
 
-export const config = {
-  runtime: 'edge',
-}
-
-
-export default async function handler(request: Request) {
+async function handler(request: Request) {
   try {
     const denied = guard(request, ['GET'])
     if (denied) return denied
@@ -137,3 +132,6 @@ export default async function handler(request: Request) {
     return json(500, { error: 'KVK zoeken crashed.', details: message })
   }
 }
+
+// Node-functie op Vercel; de Edge-runtime ondersteunt de AI-SDK niet.
+export default { fetch: handler }

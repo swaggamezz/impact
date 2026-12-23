@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import extract from '../api/extract'
-import kvkSearch from '../api/kvk/search'
-import session from '../api/session'
+import extractFunction from '../api/extract'
+import kvkSearchFunction from '../api/kvk/search'
+import sessionFunction from '../api/session'
+
+const extract = extractFunction.fetch
+const kvkSearch = kvkSearchFunction.fetch
+const session = sessionFunction.fetch
 
 const post = (body: unknown, code = 'geheim') =>
   extract(

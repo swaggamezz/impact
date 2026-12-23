@@ -2,8 +2,6 @@ import { toFile } from '@anthropic-ai/sdk'
 import { FILE_ID_PATTERN, getClient, hasApiKey, toFailure } from './_lib/anthropic.js'
 import { guard, json } from './_lib/http.js'
 
-export const config = { runtime: 'edge' }
-
 // Vercel accepteert maximaal 4,5 MB per verzoek. De app knipt grotere PDF's op.
 const MAX_BYTES = 4_400_000
 const EXTENSIONS: Record<string, string> = {
@@ -17,7 +15,7 @@ const EXTENSIONS: Record<string, string> = {
  * POST: zet een (deel van een) document tijdelijk klaar voor de AI.
  * DELETE: ruimt het bestand op zodra de extractie klaar is.
  */
-export default async function handler(request: Request) {
+async function handler(request: Request) {
   const denied = guard(request, ['POST', 'DELETE'])
   if (denied) return denied
   if (!hasApiKey()) {
@@ -52,3 +50,6 @@ export default async function handler(request: Request) {
     return json(failure.status, failure)
   }
 }
+
+// Node-functie op Vercel; de Edge-runtime ondersteunt de AI-SDK niet.
+export default { fetch: handler }

@@ -4,11 +4,11 @@ import { cpSync, createReadStream, existsSync } from 'node:fs'
 import { join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
-import extractHandler from './api/extract'
-import filesHandler from './api/files'
-import sessionHandler from './api/session'
-import kvkSearchHandler from './api/kvk/search'
-import kvkProfileHandler from './api/kvk/profile'
+import extractFunction from './api/extract'
+import filesFunction from './api/files'
+import sessionFunction from './api/session'
+import kvkSearchFunction from './api/kvk/search'
+import kvkProfileFunction from './api/kvk/profile'
 
 const createDevApiPlugin = (
   route: string,
@@ -121,11 +121,11 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       pdfjsAssets(),
-      createDevApiPlugin('/api/extract', extractHandler),
-      createDevApiPlugin('/api/files', filesHandler),
-      createDevApiPlugin('/api/session', sessionHandler),
-      createDevApiPlugin('/api/kvk/search', kvkSearchHandler),
-      createDevApiPlugin('/api/kvk/profile', kvkProfileHandler),
+      createDevApiPlugin('/api/extract', extractFunction.fetch),
+      createDevApiPlugin('/api/files', filesFunction.fetch),
+      createDevApiPlugin('/api/session', sessionFunction.fetch),
+      createDevApiPlugin('/api/kvk/search', kvkSearchFunction.fetch),
+      createDevApiPlugin('/api/kvk/profile', kvkProfileFunction.fetch),
     ],
     build: {
       chunkSizeWarningLimit: 1500,
