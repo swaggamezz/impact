@@ -306,7 +306,7 @@ export const extractFromSpreadsheet = async (
     })
     if (lossyCount > 0) {
       warnings.push(
-        `${lossyCount} EAN-code${lossyCount === 1 ? '' : 's'}${sheetLabel} staan als getal in het bestand. Daardoor zijn de laatste cijfers kwijt. Maak de kolom in Excel op als tekst en vul de EAN's opnieuw in.`,
+        `${lossyCount} EAN-code${lossyCount === 1 ? '' : 's'}${sheetLabel} ${lossyCount === 1 ? 'staat' : 'staan'} als getal in het bestand. Daardoor zijn de laatste cijfers kwijt. Maak de kolom in Excel op als tekst en vul de EAN's opnieuw in.`,
       )
     }
     const ignored = unmapped().map(({ header }) => header)

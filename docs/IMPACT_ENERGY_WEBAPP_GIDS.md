@@ -75,7 +75,7 @@ Belangrijkste bestanden:
 - `src/App.tsx`
 - `src/pages/HomePage.tsx`
 - `src/pages/UploadPage.tsx`
-- `src/pages/OcrPreviewPage.tsx`
+- `src/pages/EnergyPage.tsx`
 - `src/pages/ReviewPage.tsx`
 - `src/pages/OverviewPage.tsx`
 - `src/pages/ConnectionDetailPage.tsx`
@@ -124,7 +124,7 @@ Na selectie ziet gebruiker simpele telling:
 Daarna:
 - knop `Start verwerking`
 
-### 5.3 Detectie (`/ocr-preview`)
+### 5.3 Verwerken (ook op `/upload`)
 Per bestand is de voortgang zichtbaar. Er lopen maximaal 3 bestanden tegelijk.
 - gelukte bestanden verdwijnen uit de lijst, hun aansluitingen staan klaar bij Controle
 - mislukte bestanden blijven staan met de reden en een knop `Opnieuw proberen`
@@ -278,7 +278,7 @@ Dezelfde EAN in meerdere bestanden wordt een aansluiting. Lege velden worden aan
 |---|---|---|
 | `ANTHROPIC_API_KEY` | een van beide | sleutel van Claude; gaat voor als beide er staan |
 | `GROQ_API_KEY` | een van beide | sleutel van Groq; leest per paar pagina's, trager en minder betrouwbaar |
-| `APP_ACCESS_CODE` | ja | code die gebruikers invullen; zonder code weigert de API alles |
+| `APP_ACCESS_CODE` | ja | pincode van 4 cijfers die gebruikers invullen; zonder code weigert de API alles |
 | `ANTHROPIC_MODEL` | nee | ander model |
 | `KVK_ENV` | nee | `test` (standaard) of `prod` |
 | `KVK_API_KEY` | bij `prod` | sleutel van developers.kvk.nl |
@@ -331,7 +331,8 @@ Gedrag:
 Routes in `src/App.tsx`:
 - `/` -> Home
 - `/upload` -> Upload
-- `/ocr-preview` -> Detectie
+- `/connections` -> Overzicht
+- `/beheer` -> Energiebeheer
 - `/controle` -> Controle
 - `/overzicht` -> Overzicht
 - `/aansluiting/:id` -> Detail
@@ -402,7 +403,8 @@ Voor volledige PWA ("Add to Home Screen" + offline caching):
 
 Huidige beperkingen:
 - slechte foto's blijven gevoelig; controleer altijd
-- één toegangscode voor iedereen
+- één pincode van 4 cijfers voor iedereen; na 5 fouten een kwartier dicht, maar dat telt per serverproces
+- het dossier staat alleen in de browser van het apparaat zelf
 - geen centrale gebruikersaccounts
 - geen backend audittrail
 

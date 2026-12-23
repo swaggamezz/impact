@@ -58,6 +58,20 @@ describe('extractInWindows', () => {
     expect(mock).toHaveBeenCalledTimes(1)
   })
 
+  it('vraagt de klantnaam na als die ontbreekt', async () => {
+    const mock = mockAi(({ hint }) =>
+      result(
+        hint.includes('klantnaam ontbrak')
+          ? { customer: { tenaamstelling: 'Peters B.V.' }, connections: [] }
+          : { customer: { kvkNumber: '24312345' }, connections: [{ eanCode: ean(1) }] },
+      ),
+    )
+    const text = `Klant: Peters B.V., KvK 24312345\nEAN ${ean(1)}`
+    const { connections } = await extractInWindows([{ page: 1, text }], options)
+    expect(connections).toHaveLength(1)
+    expect(connections[0]).toMatchObject({ tenaamstelling: 'Peters B.V.', kvkNumber: '24312345' })
+    expect(mock).toHaveBeenCalledTimes(2)
+  })
   it('knipt een deel op als het te groot is', async () => {
     const text = Array.from({ length: 60 }, (_, index) => `rij EAN ${ean(index)}`).join('\n')
     mockAi((body) =>

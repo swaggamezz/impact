@@ -225,6 +225,12 @@ const repairEans = (connections: RawRecord[], textEans: string[]) => {
   }
 }
 
+const CUSTOMER_HINT = /klant|contractant|afnemer|naam|t\.a\.v|b\.?v\.?(\W|$)|v\.?o\.?f|stichting|vereniging/i
+const nameOf = (customer: unknown) =>
+  isRecord(customer)
+    ? str(customer.tenaamstelling) || str(customer.legalName) || str(customer.tradeName) || str(customer.name)
+    : ''
+
 /** Voor een AI met kleine limieten: leest het document in stukken en voegt die samen. */
 export const extractInWindows = async (
   pages: SourcePage[],
@@ -323,10 +329,23 @@ export const extractInWindows = async (
     )
   }
 
+  // Het model laat de klantnaam soms weg, ook als die er duidelijk staat. Dan vragen we die na.
+  if (answers.length > 0 && !answers.some(({ data }) => nameOf(data.customer))) {
+    const window = windows.find((item) => !item[0].image && CUSTOMER_HINT.test(textOf(item)))
+    if (window) {
+      const extra = await readWindow(
+        window,
+        options,
+        'De klantnaam ontbrak in je vorige antwoord. Zoek de naam van de klant of contractant (niet de leverancier) en geef die als customer.tenaamstelling, met KvK-nummer en IBAN als die erbij staan. Geef connections als lege lijst.',
+      )
+      for (const data of extra) answers.push({ data: { customer: data.customer, connections: [] }, window })
+    }
+  }
+
   // Klantgegevens staan vaak alleen op de eerste pagina en gelden voor het hele document.
   const customers = answers.map(({ data }) => {
     const customer = data.customer as RawRecord
-    const name = str(customer.tenaamstelling)
+    const name = nameOf(customer)
     return { ...customer, tenaamstelling: name } as RawRecord
   })
   const main: RawRecord = {}
