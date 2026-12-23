@@ -6,6 +6,7 @@ const ConnectionDetailPage = lazy(() =>
     default: m.ConnectionDetailPage,
   })),
 )
+const EnergyPage = lazy(() => import('./pages/EnergyPage'))
 const ExportPage = lazy(() =>
   import('./pages/ExportPage').then((m) => ({ default: m.ExportPage })),
 )
@@ -32,6 +33,7 @@ function App() {
           <Route path="/controle" element={<ReviewPage />} />
           <Route path="/connections" element={<OverviewPage />} />
           <Route path="/connections/:id" element={<ConnectionDetailPage />} />
+          <Route path="/beheer" element={<EnergyPage />} />
           <Route path="/export" element={<ExportPage />} />
           <Route path="/overzicht" element={<OverviewPage />} />
           <Route path="/aansluiting/:id" element={<ConnectionDetailPage />} />

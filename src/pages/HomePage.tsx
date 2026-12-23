@@ -9,6 +9,7 @@ import {
   PenLine,
   RotateCcw,
   BookOpen,
+  ChartNoAxesCombined,
   Check,
 } from 'lucide-react'
 import { useReview } from '../contexts/reviewContext'
@@ -132,6 +133,18 @@ export function HomePage() {
           </Link>
         ))}
       </div>
+      {!!total && (
+        <Link className="trial" to="/beheer">
+          <ChartNoAxesCombined size={25} />
+          <div>
+            <strong>Energiebeheer</strong>{' '}
+            <span>Vergelijk panden en bekijk welke contracten aflopen.</span>
+          </div>
+          <b className="textlink">
+            Open beheer <ArrowRight size={16} />
+          </b>
+        </Link>
+      )}
       {!demoMode && (
         <div className="trial">
           <BookOpen size={22} />

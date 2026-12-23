@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Check, Trash2 } from 'lucide-react'
 import { ConnectionForm } from '../components/ConnectionForm'
 import {
@@ -29,6 +29,7 @@ function resume() {
 export function ConnectionDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const back = useLocation().state?.fromEnergy ? '/beheer' : '/connections'
   const fresh = !id || ['new', 'nieuw'].includes(id)
   const [item, setItem] = useState<Draft | null>()
   const [saving, setSaving] = useState(false)
@@ -86,7 +87,7 @@ export function ConnectionDetailPage() {
         return
       await saveConnection(item)
       if (fresh) sessionStorage.removeItem(draftKey)
-      navigate('/connections')
+      navigate(back)
     } catch {
       setNotice('Opslaan mislukt. Controleer de beschikbare opslagruimte.')
     } finally {
@@ -108,7 +109,7 @@ export function ConnectionDetailPage() {
     } else {
       try {
         await deleteConnection(item.id)
-        navigate('/connections')
+        navigate(back)
       } catch {
         setNotice('Verwijderen mislukt.')
       }
@@ -116,9 +117,9 @@ export function ConnectionDetailPage() {
   }
   return (
     <div className="max-w-4xl mx-auto">
-      <Link to="/connections" className="textlink mb-3">
+      <Link to={back} className="textlink mb-3">
         <ArrowLeft size={17} />
-        Overzicht
+        {back === '/beheer' ? 'Energiebeheer' : 'Overzicht'}
       </Link>
       <div className="toolbar">
         <div>

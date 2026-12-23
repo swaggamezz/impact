@@ -602,10 +602,9 @@ input[type='checkbox'] {
   display: grid;
   align-items: center;
   gap: 14px;
-  grid-template-columns: 20px 50px minmax(0, 1.5fr) minmax(175px, 1fr) minmax(
-      120px,
-      auto
-    ) auto;
+  grid-template-columns:
+    20px 50px minmax(0, 1.5fr) minmax(175px, 1fr) minmax(120px, auto)
+    auto;
 }
 .filter {
   border-radius: 8px;
@@ -710,5 +709,21 @@ input[type='checkbox'] {
   }
   .field[type='search']::placeholder {
     font-size: 14px;
+  }
+}
+
+@media (min-width: 781px) and (max-width: 920px) {
+  nav a {
+    font-size: 13px;
+    padding: 10px 6px;
+  }
+  nav svg {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  nav a {
+    padding: 7px 2px;
+    font-size: 10px;
   }
 }

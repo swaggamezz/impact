@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   House,
+  ChartNoAxesCombined,
   Layers3,
   CircleHelp,
   X,
@@ -17,20 +18,20 @@ const nav = [
   ['/', 'Start', House],
   ['/upload', 'Upload', CloudUpload],
   ['/connections', 'Aansluitingen', Layers3],
+  ['/beheer', 'Beheer', ChartNoAxesCombined],
   ['/export', 'Export', FileDown],
 ] as const
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   const help = useRef<HTMLDialogElement>(null)
   const { connections } = useReview()
-  const active =
-    pathname === '/'
-      ? '/'
-      : pathname === '/export'
-        ? '/export'
-        : ['/upload', '/ocr-preview'].includes(pathname)
-          ? '/upload'
-          : '/connections'
+  const active = ['/', '/beheer'].includes(pathname)
+    ? pathname
+    : pathname === '/export'
+      ? '/export'
+      : ['/upload', '/ocr-preview'].includes(pathname)
+        ? '/upload'
+        : '/connections'
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [pathname])
