@@ -239,6 +239,14 @@ export function OverviewPage() {
           {!!chosen.length && (
             <div className="notice row">
               <strong>{chosen.length} geselecteerd</strong>
+              <Link
+                className="btn-primary"
+                to="/export"
+                state={{ ids: chosen.map((c) => c.id) }}
+              >
+                <FileDown size={17} />
+                Selectie exporteren
+              </Link>
               <button
                 className="btn-secondary"
                 disabled={busy}

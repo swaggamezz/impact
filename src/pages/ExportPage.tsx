@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import {
   FileSpreadsheet,
   FileText,
   Table2,
   Download,
   Share2,
+  Mail,
   ArrowRight,
   CheckCircle2,
 } from 'lucide-react'
@@ -20,21 +21,36 @@ const formats = [
 ] as const
 export function ExportPage() {
   const { connections, loading } = useConnections()
+  const ids = useLocation().state?.ids as string[] | undefined
+  const selected = ids
+    ? connections.filter((c) => ids.includes(c.id))
+    : connections
   const [file, setFile] = useState<File>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const { unique, duplicates } = splitDuplicates(
-    [...connections].sort(
+    [...selected].sort(
       (a, b) =>
         missing(a) - missing(b) || b.createdAt.localeCompare(a.createdAt),
     ),
   )
   const incomplete = unique.filter(missing).length
-  const warnings = unique.filter(
-    (c) => Object.keys(validateConnectionWarnings(c)).length,
-  ).length
   const [completeOnly, setCompleteOnly] = useState(false)
   const items = completeOnly ? unique.filter((c) => !missing(c)) : unique
+  const warnings = items.filter(
+    (c) => Object.keys(validateConnectionWarnings(c)).length,
+  ).length
+  const email =
+    file &&
+    'mailto:?subject=' +
+      encodeURIComponent('Aansluitgegevens voor Impact Energy') +
+      '&body=' +
+      encodeURIComponent(
+        'Beste Impact Energy,\n\nBijgaand stuur ik de gegevens van ' +
+          items.length +
+          (items.length === 1 ? ' aansluiting' : ' aansluitingen') +
+          '. Willen jullie de ontvangst bevestigen?\n\nMet vriendelijke groet,\n',
+      )
   async function generate(format: (typeof formats)[number][0]) {
     if (!items.length || busy) return
     if (
@@ -92,6 +108,23 @@ export function ExportPage() {
       ) : (
         <>
           <section className="panel mb-5">
+            {ids && (
+              <div className="notice row justify-between">
+                <strong>Alleen je selectie ({selected.length})</strong>
+                <Link
+                  to="/export"
+                  replace
+                  className="textlink"
+                  onClick={() => {
+                    setFile(undefined)
+                    setCompleteOnly(false)
+                    setError('')
+                  }}
+                >
+                  Hele dossier kiezen
+                </Link>
+              </div>
+            )}
             <div className="toolbar">
               <h2>
                 {items.length}{' '}
@@ -114,10 +147,17 @@ export function ExportPage() {
                 {warnings} met een aandachtspunt, zoals een onbekende meetcode.
               </p>
             )}
+            {!!selected.length && !items.length && (
+              <p className="mb-3">
+                Er zijn nog geen complete aansluitingen. Vink de optie hieronder
+                uit om toch te exporteren.
+              </p>
+            )}
             {incomplete ? (
               <label className="row warn rounded-xl px-4 py-3 cursor-pointer">
                 <input
                   type="checkbox"
+                  disabled={busy}
                   checked={completeOnly}
                   onChange={(e) => {
                     setCompleteOnly(e.target.checked)
@@ -127,11 +167,13 @@ export function ExportPage() {
                 {incomplete} incompleet · Alleen complete aansluitingen
                 exporteren
               </label>
-            ) : (
+            ) : selected.length ? (
               <span className="pill good">
                 <CheckCircle2 size={16} />
                 Alle verplichte velden ingevuld
               </span>
+            ) : (
+              <p>De geselecteerde aansluitingen zijn niet meer beschikbaar.</p>
             )}
           </section>
           <div className="steps">
@@ -191,6 +233,19 @@ export function ExportPage() {
                   Delen
                 </button>
               )}
+            </div>
+          )}
+          {file && !demoMode && (
+            <div className="panel mt-4">
+              <h3>Versturen per e-mail</h3>
+              <p className="my-2 break-words">
+                Voeg <strong>{file.name}</strong> zelf als bijlage toe en vul
+                het e-mailadres van je contactpersoon in.
+              </p>
+              <a className="textlink" href={email}>
+                <Mail size={17} />
+                E-mail opstellen
+              </a>
             </div>
           )}
           {error && <p role="alert">{error}</p>}
