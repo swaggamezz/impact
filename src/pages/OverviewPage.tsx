@@ -1,3 +1,4 @@
+import { CompanyFill } from '../components/CompanyFill'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -62,6 +63,7 @@ export function OverviewPage() {
           c.deliveryCity,
           c.deliveryPostcode,
           c.tenaamstelling,
+          c.kvkNumber,
           c.eanCode,
           c.product,
           c.supplier,
@@ -258,6 +260,18 @@ export function OverviewPage() {
               >
                 Leverancier instellen
               </button>
+              <CompanyFill
+                items={connections}
+                chosen={chosen}
+                busy={busy}
+                apply={(before, after) =>
+                  void update(
+                    () => saveConnections(after),
+                    'Bedrijfsgegevens aangevuld.',
+                    before,
+                  )
+                }
+              />
             </div>
           )}
           {!rows.length && (
