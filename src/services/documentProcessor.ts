@@ -11,7 +11,7 @@ import { ApiError, usesPageWindows } from './apiClient'
 import { isAiEnabled } from './extractionConfig'
 import { extractConnectionsFromText } from './extractorService'
 import { prepareImage } from './imageService'
-import { canvasToDataUrl, extractInWindows, splitText } from './windowExtraction'
+import { canvasToImages, extractInWindows, splitText } from './windowExtraction'
 import { DocumentError } from './documentError'
 import {
   isEncrypted,
@@ -46,7 +46,7 @@ const processPhoto = async (file: File, options: ProcessOptions): Promise<Proces
     return { connections: extractConnectionsFromText(text, { source: 'OCR_PHOTO' }), warnings: [] }
   }
   if (usesPageWindows()) {
-    return extractInWindows([{ page: 1, image: () => canvasToDataUrl(canvas) }], {
+    return extractInWindows([{ page: 1, image: (zoom) => canvasToImages(canvas, zoom) }], {
       source: 'OCR_PHOTO',
       fileName: file.name,
       signal: options.signal,
@@ -102,7 +102,7 @@ const processPdf = async (file: File, options: ProcessOptions): Promise<ProcessR
       return await extractInWindows(
         pageTexts.map((text, index) => ({
           page: index + 1,
-          ...(text ? { text } : { image: async () => canvasToDataUrl(await renderPage(pdf, index + 1)) }),
+          ...(text ? { text } : { image: async (zoom: boolean) => canvasToImages(await renderPage(pdf, index + 1), zoom) }),
         })),
         {
           source: 'OCR_PDF',

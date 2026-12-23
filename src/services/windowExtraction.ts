@@ -17,7 +17,7 @@ import {
 import { ApiError } from './apiClient'
 
 /** Een pagina met tekstlaag, of een scan die pas getekend wordt als hij aan de beurt is. */
-export type SourcePage = { page: number; text?: string; image?: () => string | Promise<string> }
+export type SourcePage = { page: number; text?: string; image?: (zoom: boolean) => string[] | Promise<string[]> }
 type Window = SourcePage[]
 
 // Ruim 2000 tokens tekst per verzoek; de rest van het minuutbudget is voor uitleg en antwoord.
@@ -25,12 +25,25 @@ const WINDOW_CHARS = 5500
 const HEADER_LINES = 12
 const RELEVANT = /\d{8}|\d{4}\s?[A-Z]{2}\b|\bEAN\b|meter|IBAN|KVK|kWh|m[3³]\b|adres|klant|contractant|tenaamstelling/i
 
-export const canvasToDataUrl = (canvas: HTMLCanvasElement) => {
+const toDataUrl = (canvas: HTMLCanvasElement, maxLength: number) => {
   for (const quality of [0.9, 0.75, 0.55]) {
     const url = canvas.toDataURL('image/jpeg', quality)
-    if (url.length < 3_800_000) return url
+    if (url.length < maxLength) return url
   }
   return canvas.toDataURL('image/jpeg', 0.35)
+}
+
+/** De hele pagina, of met zoom de boven- en onderhelft met een beetje overlap. */
+export const canvasToImages = (canvas: HTMLCanvasElement, zoom: boolean): string[] => {
+  if (!zoom) return [toDataUrl(canvas, 3_800_000)]
+  const height = Math.ceil(canvas.height * 0.55)
+  return [0, canvas.height - height].map((top) => {
+    const half = document.createElement('canvas')
+    half.width = canvas.width
+    half.height = height
+    half.getContext('2d')?.drawImage(canvas, 0, -top)
+    return toDataUrl(half, 1_900_000)
+  })
 }
 
 /** Knipt lange tekst op regeleinden; elk vervolgdeel krijgt de kopregels mee. */
@@ -114,8 +127,9 @@ const readWindow = async (
   window: Window,
   options: AiOptions,
   hint = '',
+  zoom = false,
 ): Promise<RawRecord[]> => {
-  const image = window[0].image ? await window[0].image() : ''
+  const images = window[0].image ? await window[0].image(zoom) : []
   const text = window
     .filter((page) => page.text)
     .map((page) => (page.page ? `=== Pagina ${page.page} ===\n${page.text}` : page.text))
@@ -127,8 +141,14 @@ const readWindow = async (
         {
           mode: 'document',
           text,
-          images: image ? [image] : [],
-          hint: [image && `Dit is pagina ${window[0].page} van het document.`, hint]
+          images,
+          hint: [
+            images.length > 0 &&
+              `Dit is pagina ${window[0].page} van het document${
+                images.length > 1 ? ', in twee helften die elkaar iets overlappen' : ''
+              }.`,
+            hint,
+          ]
             .filter(Boolean)
             .join(' '),
         },
@@ -151,6 +171,38 @@ const readWindow = async (
   }
 }
 
+const editDistance = (a: string, b: string) => {
+  let row = Array.from({ length: b.length + 1 }, (_, index) => index)
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j += 1) {
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    }
+    row = next
+  }
+  return row[b.length]
+}
+
+/**
+ * Het model verschrijft zich soms bij lange cijferreeksen. Staat er precies één
+ * nog niet gebruikte EAN in de tekst die er vrijwel gelijk aan is, dan is het die.
+ */
+const repairEans = (connections: RawRecord[], textEans: string[]) => {
+  const eanOf = (raw: RawRecord) => str(raw.eanCode).replace(/\D/g, '')
+  const free = new Set(textEans)
+  for (const raw of connections) free.delete(eanOf(raw))
+  for (const raw of connections) {
+    const ean = eanOf(raw)
+    if (!ean || textEans.includes(ean) || hasValidEanChecksum(ean)) continue
+    const [best, second] = [...free]
+      .map((candidate) => ({ candidate, distance: editDistance(ean, candidate) }))
+      .sort((a, b) => a.distance - b.distance)
+    if (!best || best.distance > 2 || second?.distance === best.distance) continue
+    raw.eanCode = best.candidate
+    free.delete(best.candidate)
+  }
+}
+
 /** Voor een AI met kleine limieten: leest het document in stukken en voegt die samen. */
 export const extractInWindows = async (
   pages: SourcePage[],
@@ -160,7 +212,12 @@ export const extractInWindows = async (
   const answers: Array<{ data: RawRecord; window: Window }> = []
   const warnings: string[] = []
   const collect = async (window: Window, hint?: string) => {
-    for (const data of await readWindow(window, options, hint)) answers.push({ data, window })
+    const eans = findReliableEanCodes(textOf(window))
+    const list = eans.length ? `EAN-codes in dit deel, neem ze exact zo over: ${eans.join(', ')}.` : ''
+    for (const data of await readWindow(window, options, hint ?? list)) {
+      repairEans(records(data.connections), eans)
+      answers.push({ data, window })
+    }
   }
 
   for (const [index, window] of windows.entries()) {
@@ -183,22 +240,21 @@ export const extractInWindows = async (
       const wrong = own
         .flatMap(({ data }) => records(data.connections))
         .filter((raw) => str(raw.eanCode) && !hasValidEanChecksum(compact(str(raw.eanCode))))
-      // Eén foute EAN is zeker te koppelen; bij meer zou het gokken worden.
-      if (wrong.length !== 1) continue
-      const [retry] = await readWindow(
+      if (wrong.length === 0) continue
+      const retries = await readWindow(
         window,
         options,
-        `De EAN ${compact(str(wrong[0].eanCode))} is waarschijnlijk verkeerd gelezen: het controlecijfer klopt niet. Lees alle EAN-codes opnieuw, cijfer voor cijfer.`,
+        'De EAN-codes zijn eerder verkeerd gelezen: elke code heeft precies 18 cijfers. Lees ze cijfer voor cijfer en tel ze na.',
+        true,
       )
-      const fresh = records(retry?.connections)
+      const fresh = retries
+        .flatMap((data) => records(data.connections))
         .map((raw) => compact(str(raw.eanCode)))
         .filter((ean) => hasValidEanChecksum(ean) && !found.has(ean))
-      if (fresh.length === 1) {
-        wrong[0].eanCode = fresh[0]
-        wrong[0].uncertainFields = [
-          ...(Array.isArray(wrong[0].uncertainFields) ? wrong[0].uncertainFields : []),
-          'eanCode',
-        ]
+      repairEans(wrong, [...new Set(fresh)])
+      // Op een scan is er geen tekst om mee te vergelijken, dus een mens moet dit nakijken.
+      for (const raw of wrong) {
+        raw.uncertainFields = [...(Array.isArray(raw.uncertainFields) ? raw.uncertainFields : []), 'eanCode']
       }
       continue
     }

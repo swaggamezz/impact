@@ -43,10 +43,19 @@ describe('extractInWindows', () => {
 
   it('vraagt een gemiste EAN na en meldt hem als hij blijft ontbreken', async () => {
     const text = `EAN ${ean(1)}\nEAN ${ean(2)}\nEAN ${ean(3)}`
-    mockAi(({ hint }) => result({ connections: [{ eanCode: hint ? ean(2) : ean(1) }] }))
+    mockAi(({ hint }) => result({ connections: [{ eanCode: hint.includes('ontbraken') ? ean(2) : ean(1) }] }))
     const { connections, warnings } = await extractInWindows([{ page: 1, text }], options)
     expect(connections.map((item) => item.eanCode)).toEqual([ean(1), ean(2)])
     expect(warnings.join()).toContain(ean(3))
+  })
+
+  it('herstelt een verschreven EAN met de tekst, zonder dubbele aansluiting', async () => {
+    const typo = `${ean(1).slice(0, 8)}0${ean(1).slice(8)}`
+    const mock = mockAi(() => result({ connections: [{ eanCode: typo }, { eanCode: ean(200) }] }))
+    const text = `EAN ${ean(1)}\nEAN ${ean(200)}`
+    const { connections } = await extractInWindows([{ page: 1, text }], options)
+    expect(connections.map((item) => item.eanCode)).toEqual([ean(1), ean(200)])
+    expect(mock).toHaveBeenCalledTimes(1)
   })
 
   it('knipt een deel op als het te groot is', async () => {
@@ -62,8 +71,8 @@ describe('extractInWindows', () => {
 
   it('leest een foute EAN op een scan opnieuw en laat hem gemarkeerd', async () => {
     const wrong = `${ean(1).slice(0, 17)}${(Number(ean(1)[17]) + 1) % 10}`
-    mockAi(({ hint }) => result({ connections: [{ eanCode: hint.includes(wrong) ? ean(1) : wrong }] }))
-    const { connections } = await extractInWindows([{ page: 1, image: () => 'data:' }], options)
+    mockAi(({ hint }) => result({ connections: [{ eanCode: hint.includes('verkeerd gelezen') ? ean(1) : wrong }] }))
+    const { connections } = await extractInWindows([{ page: 1, image: () => ['data:'] }], options)
     expect(connections[0].eanCode).toBe(ean(1))
     expect(connections[0].uncertainFields).toContain('eanCode')
   })
