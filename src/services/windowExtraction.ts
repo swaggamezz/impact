@@ -286,6 +286,17 @@ export const extractInWindows = async (
         ),
       )
     }
+    // Is een waarde bij één rij twijfelachtig, dan is dezelfde waarde dat bij andere rijen ook.
+    for (const field of ['deliveryStreet', 'deliveryPostcode', 'deliveryCity']) {
+      const disputed = new Set(
+        first
+          .filter((raw) => (raw.uncertainFields as string[] | undefined)?.includes(field))
+          .map((raw) => compact(str(raw[field]))),
+      )
+      for (const raw of first) {
+        if (str(raw[field]) && disputed.has(compact(str(raw[field])))) markUncertain(raw, [field])
+      }
+    }
     const repaired = new Set(first.map(eanOf))
     const extra = second.filter((raw) => hasValidEanChecksum(eanOf(raw)) && !repaired.has(eanOf(raw)))
     for (const raw of extra) markUncertain(raw, ['eanCode'])
@@ -312,7 +323,11 @@ export const extractInWindows = async (
   }
 
   // Klantgegevens staan vaak alleen op de eerste pagina en gelden voor het hele document.
-  const customers = answers.map(({ data }) => data.customer as RawRecord)
+  const customers = answers.map(({ data }) => {
+    const customer = data.customer as RawRecord
+    const name = str(customer.tenaamstelling) || str(customer.legalName) || str(customer.tradeName)
+    return { ...customer, tenaamstelling: name } as RawRecord
+  })
   const main: RawRecord = {}
   for (const customer of customers) {
     const name = str(customer.tenaamstelling)
