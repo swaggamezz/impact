@@ -406,6 +406,10 @@ const normalizeConnection = (raw: unknown, defaultSource?: string) => {
     supplier: supplierSafe,
     marketSegment: normalizeEnum(input.marketSegment, MARKET_SEGMENT_OPTIONS, 'Onbekend'),
     meterNumber: toCleanString(input.meterNumber),
+    contractNumber:toCleanString(input.contractNumber),
+    contractEnd:toCleanString(input.contractEnd),
+    annualUsageNormal:toCleanString(String(input.annualUsageNormal ?? '')),
+    annualUsageLow:toCleanString(String(input.annualUsageLow ?? '')),
     notes: toCleanString(input.notes),
     addressWarning: toCleanString(input.addressWarning),
   }
@@ -629,6 +633,11 @@ ONZEKERHEID:
 - Alleen "Onbekend" gebruiken als er echt geen logische afleiding mogelijk is.
 - Gebruik "notes" voor redenering indien nodig.
 
+CONTRACT EN VERBRUIK:
+- Per EAN alleen expliciet vermeld contractnummer en contracteinddatum als YYYY-MM-DD. Geen factuurdatum, vervaldatum of einde van afrekening gebruiken.
+- Alleen expliciet jaarverbruik in kWh voor stroom, m³ voor gas of water, GJ voor warmte. Geen meterstanden, maandverbruik of teruglevering. Gebruik cijfers zonder duizendtallenpunten en een decimale komma.
+- Bij twee tarieven normaal en laag apart, anders alleen het totaal in annualUsageNormal. Nooit het totaal én een deel ervan. Laat onbekende waarden leeg.
+
 OUTPUT:
 Geef ALLEEN geldige JSON.
 Geen markdown.
@@ -670,6 +679,10 @@ Schema:
       "supplier": "",
       "marketSegment": "Onbekend",
       "meterNumber": "",
+      "contractNumber": "",
+      "contractEnd": "",
+      "annualUsageNormal": "",
+      "annualUsageLow": "",
       "notes": "",
       "addressWarning": ""
     }

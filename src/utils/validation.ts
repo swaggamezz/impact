@@ -1,3 +1,4 @@
+import { quantity, daysTo } from './energy'
 import type { Connection, ConnectionDraft } from '../models/connection'
 import {
   CONNECTION_PRODUCTS,
@@ -81,23 +82,33 @@ const DIGIT_TO_LETTER_MAP: Record<string, string> = {
 
 export const detectLikelyOcrPostcodeError = (value?: string) => {
   if (!value) {
-    return { likely: false as const, suggested: undefined as string | undefined }
+    return {
+      likely: false as const,
+      suggested: undefined as string | undefined,
+    }
   }
   const compact = value.replace(/\s+/g, '').toUpperCase()
   if (!compact) {
-    return { likely: false as const, suggested: undefined as string | undefined }
+    return {
+      likely: false as const,
+      suggested: undefined as string | undefined,
+    }
   }
 
   if (compact.length === 6) {
     const first4 = compact
       .slice(0, 4)
       .split('')
-      .map((char) => (/\d/.test(char) ? char : OCR_TO_DIGIT_MAP[char] ?? char))
+      .map((char) =>
+        /\d/.test(char) ? char : (OCR_TO_DIGIT_MAP[char] ?? char),
+      )
       .join('')
     const last2 = compact
       .slice(4)
       .split('')
-      .map((char) => (/[A-Z]/.test(char) ? char : DIGIT_TO_LETTER_MAP[char] ?? char))
+      .map((char) =>
+        /[A-Z]/.test(char) ? char : (DIGIT_TO_LETTER_MAP[char] ?? char),
+      )
       .join('')
     const corrected = `${first4}${last2}`
     if (/^\d{4}[A-Z]{2}$/.test(corrected) && corrected !== compact) {
@@ -111,7 +122,9 @@ export const detectLikelyOcrPostcodeError = (value?: string) => {
   if (compact.length === 4) {
     const corrected = compact
       .split('')
-      .map((char) => (/\d/.test(char) ? char : OCR_TO_DIGIT_MAP[char] ?? char))
+      .map((char) =>
+        /\d/.test(char) ? char : (OCR_TO_DIGIT_MAP[char] ?? char),
+      )
       .join('')
     if (/^\d{4}$/.test(corrected) && corrected !== compact) {
       return {
@@ -207,10 +220,7 @@ export const validateConnection = (
     errors.iban = 'IBAN lijkt ongeldig. Controleer het rekeningnummer.'
   }
 
-  if (
-    connection.product &&
-    !CONNECTION_PRODUCTS.includes(connection.product)
-  ) {
+  if (connection.product && !CONNECTION_PRODUCTS.includes(connection.product)) {
     errors.product = 'Kies een product of Onbekend.'
   }
 
@@ -245,6 +255,12 @@ export const validateConnection = (
     }
   }
 
+  if (connection.contractEnd && daysTo(connection.contractEnd) === null)
+    errors.contractEnd = 'Vul een geldige einddatum in.'
+  for (const key of ['annualUsageNormal', 'annualUsageLow'] as const) {
+    if (connection[key]?.trim() && quantity(connection[key]) === null)
+      errors[key] = 'Vul het verbruik in cijfers in, zonder eenheid.'
+  }
   return errors
 }
 
@@ -253,13 +269,16 @@ export const validateConnectionWarnings = (
 ): ConnectionValidationWarnings => {
   const warnings: ConnectionValidationWarnings = {}
   if (connection.product === 'Onbekend') {
-    warnings.product = 'Product staat op Onbekend. Controleer dit indien mogelijk.'
+    warnings.product =
+      'Product staat op Onbekend. Controleer dit indien mogelijk.'
   }
   if (connection.marketSegment === 'Onbekend') {
     warnings.marketSegment =
       'Marktsegment staat op Onbekend. Controleer dit indien mogelijk.'
   }
-  if ((connection.telemetryCode ?? '').toUpperCase() === TELEMETRY_CODE_UNKNOWN) {
+  if (
+    (connection.telemetryCode ?? '').toUpperCase() === TELEMETRY_CODE_UNKNOWN
+  ) {
     warnings.telemetryCode =
       'Telemetriecode staat op ONBEKEND. Voeg deze later toe indien mogelijk.'
   }

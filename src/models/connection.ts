@@ -65,13 +65,15 @@ export interface Connection {
   supplier?: string
   marketSegment: MarketSegment
   meterNumber?: string
+  contractNumber?: string
+  contractEnd?: string
   annualUsageNormal?: string
   annualUsageLow?: string
   status?: string
   notes?: string
   addressWarning?: string
   createdAt: string
-  kvkChecked?:boolean
+  kvkChecked?: boolean
   sourceFile?: string
   uploadedAt?: string
   source: ConnectionSource

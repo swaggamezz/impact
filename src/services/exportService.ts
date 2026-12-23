@@ -1,3 +1,4 @@
+import { unitFor } from '../utils/energy'
 import { jsPDF } from 'jspdf'
 import * as XLSX from 'xlsx'
 import type { ConnectionDraft } from '../models/connection'
@@ -39,7 +40,10 @@ const EXPORT_COLUMNS: Array<{ key: string; label: string }> = [
   { key: 'invoiceCity', label: 'Plaats factuur' },
   { key: 'supplier', label: 'Leverancier' },
   { key: 'department', label: 'Afdeling' },
-  { key: 'annualUsageNormal', label: 'Jaarverbruik hoog' },
+  { key: 'contractNumber', label: 'Contractnummer' },
+  { key: 'contractEnd', label: 'Einddatum contract' },
+  { key: 'unit', label: 'Eenheid verbruik' },
+  { key: 'annualUsageNormal', label: 'Jaarverbruik normaal of enkel' },
   { key: 'annualUsageLow', label: 'Jaarverbruik laag' },
   { key: 'status', label: 'Status' },
   { key: 'addressWarning', label: 'Adreswaarschuwing' },
@@ -89,6 +93,8 @@ const getExportValue = (connection: ConnectionDraft, key: string) => {
   const invoiceSame = isInvoiceSameAsDelivery(connection)
 
   switch (key) {
+    case 'unit':
+      return unitFor(connection)
     case 'warnings':
       return Object.values(validateConnectionWarnings(connection)).join(' | ')
     case 'companyActive': {
@@ -297,8 +303,26 @@ const buildPdfDocument = (connections: ConnectionDraft[]) => {
       ['Leveringsadres', deliveryAddress],
       ['Factuuradres', invoiceAddress],
       ['Afdeling', normalizeValue(connection.department)],
-      ['Jaarverbruik hoog', normalizeValue(connection.annualUsageNormal)],
-      ['Jaarverbruik laag', normalizeValue(connection.annualUsageLow)],
+      ['Contractnummer', normalizeValue(connection.contractNumber)],
+      ['Einddatum contract', normalizeValue(connection.contractEnd)],
+      [
+        'Jaarverbruik normaal',
+        [
+          connection.annualUsageNormal,
+          connection.annualUsageNormal && unitFor(connection),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      ],
+      [
+        'Jaarverbruik laag',
+        [
+          connection.annualUsageLow,
+          connection.annualUsageLow && unitFor(connection),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      ],
       ['Status', normalizeValue(connection.status)],
       ['Bestandsnaam', normalizeValue(connection.sourceFile)],
       ['Geüpload', normalizeValue(connection.uploadedAt)],

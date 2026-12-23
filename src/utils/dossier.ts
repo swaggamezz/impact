@@ -1,3 +1,4 @@
+import { day, shift } from './energy'
 import {
   createDraftConnection,
   type ConnectionDraft as Draft,
@@ -79,6 +80,11 @@ export function startDemo() {
       deliveryHouseNumber: i < 2 ? '14' : String(i + 1),
       deliveryCity: i < 2 ? 'Amsterdam' : 'Rotterdam',
       gridOperator: i < 2 ? 'Liander' : 'Stedin',
+      supplier: ['Vattenfall', 'Essent', 'Eneco', 'Greenchoice'][i],
+      contractNumber: 'DEMO-2026-0' + i,
+      contractEnd: shift(day(), [17, 63, 122, 244][i]),
+      annualUsageNormal: ['39500', '7230', '245', '19700'][i],
+      annualUsageLow: ['8600', '', '', '5100'][i],
       notes: 'Fictieve voorbeeldgegevens',
     }),
   )

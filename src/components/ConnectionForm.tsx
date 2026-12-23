@@ -1,3 +1,4 @@
+import { unitFor } from '../utils/energy'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import {
   CONNECTION_PRODUCTS,
@@ -952,30 +953,54 @@ export const ConnectionForm = ({
               className={inputClassName()}
             />
           </FormField>
-          <FormField label="Jaarverbruik hoog" htmlFor="annualUsageNormal">
+          <FormField label="Contractnummer" htmlFor="contractNumber">
             <input
-              id="annualUsageNormal"
-              name="annualUsageNormal"
-              value={value.annualUsageNormal ?? ''}
-              onChange={(event) =>
-                onChange('annualUsageNormal', event.target.value)
-              }
-              placeholder="kWh / m3"
               className={inputClassName()}
+              id="contractNumber"
+              value={value.contractNumber ?? ''}
+              onChange={(e) => onChange('contractNumber', e.target.value)}
             />
           </FormField>
-          <FormField label="Jaarverbruik laag" htmlFor="annualUsageLow">
+          <FormField
+            label="Einddatum contract"
+            htmlFor="contractEnd"
+            error={getError('contractEnd')}
+          >
             <input
-              id="annualUsageLow"
-              name="annualUsageLow"
-              value={value.annualUsageLow ?? ''}
-              onChange={(event) =>
-                onChange('annualUsageLow', event.target.value)
-              }
-              placeholder="kWh / m3"
-              className={inputClassName()}
+              type="date"
+              className={inputClassName(!!getError('contractEnd'))}
+              id="contractEnd"
+              value={value.contractEnd ?? ''}
+              onChange={(e) => onChange('contractEnd', e.target.value)}
             />
           </FormField>
+          <div className="sm:col-span-2">
+            <h3>Jaarverbruik {unitFor(value) && 'in ' + unitFor(value)}</h3>
+            <p className="text-sm">
+              Vul het totaal in bij één tarief. Heb je twee tarieven? Vul dan
+              normaal en laag apart in.
+            </p>
+          </div>
+          {(['annualUsageNormal', 'annualUsageLow'] as const).map((key) => (
+            <FormField
+              key={key}
+              label={
+                key === 'annualUsageNormal'
+                  ? 'Normaal of totaal'
+                  : 'Laag tarief'
+              }
+              htmlFor={key}
+              error={getError(key)}
+            >
+              <input
+                id={key}
+                inputMode="decimal"
+                value={value[key] ?? ''}
+                onChange={(e) => onChange(key, e.target.value)}
+                className={inputClassName(!!getError(key))}
+              />
+            </FormField>
+          ))}
           <FormField label="Status" htmlFor="status">
             <input
               id="status"
