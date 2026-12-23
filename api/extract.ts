@@ -1,864 +1,269 @@
-type InputType = 'text' | 'image' | 'pdf_pages'
+import type Anthropic from '@anthropic-ai/sdk'
+import {
+  FILE_ID_PATTERN,
+  getClient,
+  getModel,
+  hasApiKey,
+  toFailure,
+  type ApiFailure,
+} from './_lib/anthropic.js'
+import {
+  COLUMNS_PROMPT,
+  COLUMNS_SCHEMA,
+  EXTRACTION_SCHEMA,
+  SYSTEM_PROMPT,
+} from './_lib/extractSchema.js'
+import { guard, json } from './_lib/http.js'
 
-interface ExtractOptions {
-  source?: 'OCR_PHOTO' | 'OCR_PDF' | 'EXCEL' | 'MANUAL'
-  allowMultiple?: boolean
-  splitMode?: 'auto' | 'none'
-}
+export const config = { runtime: 'edge' }
 
-interface ExtractRequestBody {
-  inputType: InputType
-  text?: string
-  imageDataUrl?: string
-  pages?: string[]
-  fileName?: string
-  mimeType?: string
-  options?: ExtractOptions
-}
+const MAX_TEXT_CHARS = 1_200_000
+const MAX_PARTS = 120
+const MAX_DETAIL_ITEMS = 12
+const FIRST_BATCH = 8
+const MAX_OUTPUT_TOKENS = 48_000
+const PING_INTERVAL_MS = 5_000
 
-type AnyRecord = Record<string, unknown>
-type AiBackend = 'openai' | 'groq'
+type DocumentPart = { fileId: string; kind: 'pdf' | 'image'; firstPage: number; lastPage: number }
+type DetailItem = { eanCode: string; label: string; page: number; hint: string }
+type ExtractBody =
+  | { mode: 'columns'; columns: Array<{ header: string; samples: string[] }> }
+  | { mode: 'document'; parts: DocumentPart[]; text: string; items: DetailItem[] }
 
-const JSON_HEADERS = {
-  'Content-Type': 'application/json; charset=utf-8',
-  'Cache-Control': 'no-store',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization',
-} as const
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const MAX_REQUEST_BODY_CHARS = 12_000_000
-const MAX_TEXT_LENGTH = 250_000
-const MAX_IMAGE_DATA_URL_CHARS = 8_000_000
-const MAX_PDF_PAGES = 20
-const MAX_PAGE_DATA_URL_CHARS = 6_000_000
-const RATE_LIMIT_WINDOW_MS = 60_000
-const RATE_LIMIT_MAX_REQUESTS = 300
+// Alles van de client gaat als één regel de prompt in, met een maximale lengte.
+const line = (value: unknown, max = 200) =>
+  typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : ''
+const page = (value: unknown) =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
 
-const PRODUCT_OPTIONS = new Set(['Elektra', 'Gas', 'Water', 'Warmte', 'Onbekend'])
-const MARKET_SEGMENT_OPTIONS = new Set(['KV', 'GV', 'Onbekend'])
-const TELEMETRY_TYPE_OPTIONS = new Set([
-  'Onbekend',
-  'Slimme meter',
-  'Maandbemeten',
-  'Jaarbemeten',
-  'Continu (kwartierwaarden)',
-])
-const GRID_OPERATOR_OPTIONS = [
-  'Liander',
-  'Enexis',
-  'Stedin',
-  'TenneT',
-  'Coteq',
-  'Rendo',
-  'Westland Infra',
-  'Endinet',
-  'Overig',
-] as const
-
-const RATE_LIMIT_STORE = new Map<string, { count: number; resetAt: number }>()
-
-export const config = {
-  runtime: 'edge',
-}
-
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: JSON_HEADERS,
-  })
-
-const getClientIp = (request: Request) => {
-  const forwarded = request.headers.get('x-forwarded-for')
-  if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim()
-    if (first) return first
-  }
-  return request.headers.get('x-real-ip') ?? 'unknown'
-}
-
-const isRateLimited = (ip: string, now: number) => {
-  const existing = RATE_LIMIT_STORE.get(ip)
-  if (!existing || now > existing.resetAt) {
-    RATE_LIMIT_STORE.set(ip, {
-      count: 1,
-      resetAt: now + RATE_LIMIT_WINDOW_MS,
-    })
-    return false
-  }
-  if (existing.count >= RATE_LIMIT_MAX_REQUESTS) {
-    return true
-  }
-  existing.count += 1
-  RATE_LIMIT_STORE.set(ip, existing)
-  return false
-}
-
-const isObject = (value: unknown): value is AnyRecord =>
-  typeof value === 'object' && value !== null
-
-const isDataUrl = (value: unknown) =>
-  typeof value === 'string' && value.startsWith('data:')
-
-const getAiBackend = (): AiBackend => {
-  const configured = (
-    process.env.AI_BACKEND ??
-    process.env.VITE_AI_BACKEND ??
-    'openai'
-  ).toLowerCase()
-  return configured === 'groq' ? 'groq' : 'openai'
-}
-
-const parseRequestBody = (value: unknown): ExtractRequestBody | null => {
+const parseBody = (value: unknown): ExtractBody | null => {
   if (!isObject(value)) return null
-  const inputType = value.inputType
-  if (inputType !== 'text' && inputType !== 'image' && inputType !== 'pdf_pages') {
-    return null
-  }
-  return {
-    inputType,
-    text: typeof value.text === 'string' ? value.text : undefined,
-    imageDataUrl: typeof value.imageDataUrl === 'string' ? value.imageDataUrl : undefined,
-    pages: Array.isArray(value.pages)
-      ? value.pages.filter((item): item is string => typeof item === 'string')
-      : undefined,
-    fileName: typeof value.fileName === 'string' ? value.fileName : undefined,
-    mimeType: typeof value.mimeType === 'string' ? value.mimeType : undefined,
-    options: isObject(value.options) ? (value.options as ExtractOptions) : undefined,
-  }
-}
 
-const extractJsonFromText = (text: string) => {
-  const trimmed = text.trim()
-  if (!trimmed) return null
-  try {
-    return JSON.parse(trimmed)
-  } catch {
-    // continue
-  }
-
-  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i)
-  if (fencedMatch?.[1]) {
-    try {
-      return JSON.parse(fencedMatch[1])
-    } catch {
-      // continue
-    }
-  }
-
-  const firstCurly = trimmed.indexOf('{')
-  const lastCurly = trimmed.lastIndexOf('}')
-  if (firstCurly >= 0 && lastCurly > firstCurly) {
-    const candidate = trimmed.slice(firstCurly, lastCurly + 1)
-    try {
-      return JSON.parse(candidate)
-    } catch {
+  if (value.mode === 'columns') {
+    if (!Array.isArray(value.columns) || value.columns.length === 0 || value.columns.length > 300) {
       return null
     }
-  }
-  return null
-}
-
-const normalizeEnum = (value: unknown, allowed: Set<string>, fallback: string) => {
-  if (typeof value !== 'string') return fallback
-  const normalized = value.trim()
-  if (allowed.has(normalized)) return normalized
-
-  const lower = normalized.toLowerCase()
-  if (allowed === PRODUCT_OPTIONS) {
-    if (lower.includes('elek')) return 'Elektra'
-    if (lower.includes('gas')) return 'Gas'
-    if (lower.includes('water')) return 'Water'
-    if (lower.includes('warm')) return 'Warmte'
-  }
-  if (allowed === MARKET_SEGMENT_OPTIONS) {
-    if (/\bkv\b/i.test(normalized)) return 'KV'
-    if (/\bgv\b/i.test(normalized)) return 'GV'
-  }
-  if (allowed === TELEMETRY_TYPE_OPTIONS) {
-    if (lower.includes('slim')) return 'Slimme meter'
-    if (lower.includes('maand')) return 'Maandbemeten'
-    if (lower.includes('jaar')) return 'Jaarbemeten'
-    if (lower.includes('continu') || lower.includes('kwartier')) {
-      return 'Continu (kwartierwaarden)'
-    }
-  }
-  return fallback
-}
-
-const toCleanString = (value: unknown) =>
-  typeof value === 'string' ? value.trim() : ''
-
-const normalizeBoolean = (value: unknown, fallback: boolean) => {
-  if (typeof value === 'boolean') return value
-  if (typeof value === 'string') {
-    const normalized = value.trim().toLowerCase()
-    if (['ja', 'yes', 'true', '1'].includes(normalized)) return true
-    if (['nee', 'no', 'false', '0'].includes(normalized)) return false
-  }
-  return fallback
-}
-
-const normalizeCompanyActive = (value: unknown) => {
-  if (typeof value !== 'string') return ''
-  const normalized = value.trim().toLowerCase()
-  if (['active', 'actief', 'ja', 'yes', 'true', '1'].includes(normalized)) {
-    return 'active'
-  }
-  if (
-    ['inactive', 'inactief', 'nee', 'no', 'false', '0', 'gesloten'].includes(
-      normalized,
-    )
-  ) {
-    return 'inactive'
-  }
-  if (['unknown', 'onbekend', 'nvt', 'n.v.t.'].includes(normalized)) {
-    return 'unknown'
-  }
-  return normalized
-}
-
-const normalizeGridOperator = (value: unknown) => {
-  if (typeof value !== 'string') return ''
-  const trimmed = value.trim()
-  if (!trimmed) return ''
-  const normalized = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '')
-  if (
-    ['anders', 'other', 'onbekend', 'unknown', 'nvt', 'overig', 'overige'].includes(
-      trimmed.toLowerCase(),
-    )
-  ) {
-    return trimmed.toLowerCase().startsWith('overig') ? 'Overig' : 'Anders'
-  }
-
-  for (const option of GRID_OPERATOR_OPTIONS) {
-    const optionNormalized = option.toLowerCase().replace(/[^a-z0-9]/g, '')
-    if (normalized === optionNormalized) return option
-    if (normalized.includes(optionNormalized) || optionNormalized.includes(normalized)) {
-      return option
+    return {
+      mode: 'columns',
+      columns: value.columns.map((column) => ({
+        header: isObject(column) ? line(column.header, 120) : '',
+        samples:
+          isObject(column) && Array.isArray(column.samples)
+            ? column.samples.slice(0, 5).map((sample) => line(sample, 80))
+            : [],
+      })),
     }
   }
 
-  return trimmed
+  if (value.mode !== 'document') return null
+  const text = typeof value.text === 'string' ? value.text : ''
+  const rawParts = Array.isArray(value.parts) ? value.parts : []
+  if (rawParts.length > MAX_PARTS || text.length > MAX_TEXT_CHARS) return null
+  const parts: DocumentPart[] = []
+  for (const part of rawParts) {
+    if (!isObject(part) || typeof part.fileId !== 'string' || !FILE_ID_PATTERN.test(part.fileId)) {
+      return null
+    }
+    parts.push({
+      fileId: part.fileId,
+      kind: part.kind === 'image' ? 'image' : 'pdf',
+      firstPage: page(part.firstPage) || 1,
+      lastPage: page(part.lastPage) || 1,
+    })
+  }
+  if (parts.length === 0 && !text.trim()) return null
+
+  const items = (Array.isArray(value.items) ? value.items : [])
+    .slice(0, MAX_DETAIL_ITEMS)
+    .filter(isObject)
+    .map((item) => ({
+      eanCode: line(item.eanCode, 30),
+      label: line(item.label, 160),
+      page: page(item.page),
+      hint: line(item.hint, 200),
+    }))
+  return { mode: 'document', parts, text, items }
 }
 
-const findEanCodes = (text: string) => {
-  const matches = text.match(/(?:\d[\s-]?){18}/g) ?? []
-  return Array.from(
-    new Set(
-      matches
-        .map((match) => match.replace(/\D/g, ''))
-        .filter((value) => value.length === 18),
-    ),
-  )
-}
-
-const expandConnectionsByEans = (
-  connections: AnyRecord[],
-  eans: string[],
-  source?: string,
-) => {
-  const uniqueEans = Array.from(new Set(eans)).filter(Boolean)
-  if (uniqueEans.length === 0) return connections
-
-  if (connections.length === 0) {
-    return uniqueEans.map((ean) =>
-      normalizeConnection({ eanCode: ean }, source),
+const buildDocumentContent = (
+  body: Extract<ExtractBody, { mode: 'document' }>,
+): Anthropic.ContentBlockParam[] => {
+  const content: Anthropic.ContentBlockParam[] = []
+  for (const part of body.parts) {
+    const label =
+      part.firstPage === part.lastPage
+        ? `Pagina ${part.firstPage}`
+        : `Pagina ${part.firstPage} t/m ${part.lastPage}`
+    content.push({ type: 'text', text: `${label} van het document:` })
+    content.push(
+      part.kind === 'image'
+        ? { type: 'image', source: { type: 'file', file_id: part.fileId } }
+        : { type: 'document', source: { type: 'file', file_id: part.fileId } },
     )
   }
-
-  if (connections.length === 1 && uniqueEans.length > 1) {
-    const base = connections[0]
-    return uniqueEans.map((ean) => ({ ...base, eanCode: ean }))
+  if (body.text.trim()) {
+    content.push({ type: 'text', text: `<document>\n${body.text}\n</document>` })
+  }
+  // Vervolgvragen over hetzelfde document lezen het zo uit de cache.
+  const last = content[content.length - 1]
+  if (last && 'type' in last && (last.type === 'text' || last.type === 'document' || last.type === 'image')) {
+    last.cache_control = { type: 'ephemeral' }
   }
 
-  const existing = new Set(
-    connections
-      .map((connection) =>
-        typeof connection.eanCode === 'string'
-          ? connection.eanCode.replace(/\D/g, '')
-          : '',
+  if (body.items.length === 0) {
+    content.push({
+      type: 'text',
+      text: `Maak de volledige inventory van alle aansluitingen in dit document. Zet in connections de volledige gegevens van de eerste ${FIRST_BATCH} aansluitingen uit de inventory, in dezelfde volgorde. De rest vraag ik daarna op.`,
+    })
+  } else {
+    const items = body.items
+      .map((item, index) =>
+        [
+          `${index + 1}.`,
+          item.eanCode ? `EAN ${item.eanCode}` : 'zonder EAN',
+          item.label,
+          item.page ? `(pagina ${item.page})` : '',
+          item.hint ? `Let op: ${item.hint}` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       )
-      .filter(Boolean),
-  )
-  const remaining = uniqueEans.filter((ean) => !existing.has(ean))
-  const updated = connections.map((connection) => {
-    if (!connection.eanCode && remaining.length > 0) {
-      const ean = remaining.shift()
-      if (ean) return { ...connection, eanCode: ean }
-    }
-    return connection
-  })
-
-  if (remaining.length > 0) {
-    const base = connections[0]
-    for (const ean of remaining) {
-      updated.push({ ...base, eanCode: ean })
-    }
-  }
-
-  return updated
-}
-
-const normalizeConnection = (raw: unknown, defaultSource?: string) => {
-  const input = isObject(raw) ? raw : {}
-  const eanDigits = toCleanString(input.eanCode).replace(/\D/g, '')
-  const eanCode = eanDigits.length >= 18 ? eanDigits.slice(0, 18) : eanDigits
-
-  const telemetryCodeRaw = toCleanString(input.telemetryCode).toUpperCase()
-  const telemetryCode =
-    telemetryCodeRaw ||
-    (toCleanString(input.telemetryType) ? 'ONBEKEND' : 'ONBEKEND')
-
-  const supplier = toCleanString(input.supplier)
-  const supplierSafe =
-    supplier.toLowerCase() === 'impact energy' ? '' : supplier
-
-  const legalName = toCleanString(input.legalName)
-  const tradeName = toCleanString(input.tradeName)
-  const tenaamstelling =
-    toCleanString(input.tenaamstelling) || legalName || tradeName
-  const companyActive =
-    normalizeCompanyActive(
-      typeof input.companyActive === 'string'
-        ? input.companyActive
-        : typeof input.active === 'string'
-          ? input.active
-          : '',
-    ) || ''
-
-  const connection: AnyRecord = {
-    eanCode,
-    product: normalizeEnum(input.product, PRODUCT_OPTIONS, 'Onbekend'),
-    tenaamstelling,
-    legalName,
-    tradeName,
-    companyActive,
-    kvkNumber: toCleanString(input.kvkNumber).replace(/\D/g, ''),
-    iban: toCleanString(input.iban).replace(/\s+/g, '').toUpperCase(),
-    authorizedSignatory: toCleanString(input.authorizedSignatory),
-    authorizedSignatoryRole: toCleanString(input.authorizedSignatoryRole),
-    legalForm: toCleanString(input.legalForm),
-    contactEmail: toCleanString(input.contactEmail),
-    contactPhone: toCleanString(input.contactPhone),
-    website: toCleanString(input.website),
-    invoiceEmail: toCleanString(input.invoiceEmail),
-    vatNumber: toCleanString(input.vatNumber),
-    telemetryCode,
-    telemetryType: normalizeEnum(
-      input.telemetryType,
-      TELEMETRY_TYPE_OPTIONS,
-      'Onbekend',
-    ),
-    deliveryStreet: toCleanString(input.deliveryStreet),
-    deliveryHouseNumber: toCleanString(input.deliveryHouseNumber),
-    deliveryHouseNumberAddition: toCleanString(input.deliveryHouseNumberAddition),
-    deliveryPostcode: toCleanString(input.deliveryPostcode).toUpperCase(),
-    deliveryCity: toCleanString(input.deliveryCity),
-    invoiceSameAsDelivery: normalizeBoolean(input.invoiceSameAsDelivery, true),
-    invoiceStreet: toCleanString(input.invoiceStreet),
-    invoiceHouseNumber: toCleanString(input.invoiceHouseNumber),
-    invoiceHouseNumberAddition: toCleanString(input.invoiceHouseNumberAddition),
-    invoicePostcode: toCleanString(input.invoicePostcode).toUpperCase(),
-    invoiceCity: toCleanString(input.invoiceCity),
-    gridOperator: normalizeGridOperator(input.gridOperator),
-    supplier: supplierSafe,
-    marketSegment: normalizeEnum(input.marketSegment, MARKET_SEGMENT_OPTIONS, 'Onbekend'),
-    meterNumber: toCleanString(input.meterNumber),
-    notes: toCleanString(input.notes),
-    addressWarning: toCleanString(input.addressWarning),
-  }
-
-  if (defaultSource) {
-    connection.source = defaultSource
-  }
-
-  return connection
-}
-
-const pickConnections = (
-  parsed: unknown,
-  allowMultiple: boolean,
-  inputType: InputType,
-  source?: string,
-) => {
-  if (!isObject(parsed)) {
-    return { connections: [] as AnyRecord[], warning: undefined as string | undefined }
-  }
-
-  let warning = toCleanString(parsed.warning)
-  const candidate = parsed.connections ?? parsed.connection
-  const rawArray = Array.isArray(candidate) ? candidate : candidate ? [candidate] : []
-  let normalized = rawArray.map((item) => normalizeConnection(item, source))
-
-  if (!allowMultiple) {
-    normalized = normalized.slice(0, 1)
-  }
-
-  if (inputType === 'pdf_pages' && normalized.length === 0) {
-    warning = warning || 'AI extract gaf geen velden terug voor deze PDF.'
-  }
-
-  return { connections: normalized, warning: warning || undefined }
-}
-
-const getResponseText = (responseJson: unknown) => {
-  if (isObject(responseJson) && typeof responseJson.output_text === 'string') {
-    return responseJson.output_text
-  }
-  if (!isObject(responseJson)) return ''
-
-  const output = responseJson.output
-  if (!Array.isArray(output)) return ''
-
-  const collected: string[] = []
-  for (const item of output) {
-    if (!isObject(item) || !Array.isArray(item.content)) continue
-    for (const contentItem of item.content) {
-      if (!isObject(contentItem)) continue
-      if (typeof contentItem.text === 'string') {
-        collected.push(contentItem.text)
-      } else if (
-        isObject(contentItem.text) &&
-        typeof contentItem.text.value === 'string'
-      ) {
-        collected.push(contentItem.text.value)
-      }
-    }
-  }
-  return collected.join('\n').trim()
-}
-
-const buildUserContent = (body: ExtractRequestBody) => {
-  const content: Array<Record<string, unknown>> = []
-  const options = body.options ?? {}
-  const detectedEans =
-    body.inputType === 'text' && body.text
-      ? findEanCodes(body.text)
-      : []
-
-  content.push({
-    type: 'input_text',
-    text: [
-      'Extracteer energie-aansluiting velden in JSON.',
-      `Bestand: ${body.fileName ?? 'onbekend'}`,
-      `InputType: ${body.inputType}`,
-      `allowMultiple: ${options.allowMultiple === true ? 'true' : 'false'}`,
-      `splitMode: ${options.splitMode ?? 'auto'}`,
-      `source: ${options.source ?? 'OCR_PHOTO'}`,
-      detectedEans.length > 0
-        ? `Detected EANs: ${detectedEans.join(', ')}`
-        : 'Detected EANs: none',
-    ].join('\n'),
-  })
-
-  if (body.inputType === 'text' && body.text) {
+      .join('\n')
     content.push({
-      type: 'input_text',
-      text: body.text,
+      type: 'text',
+      text: `Zet in connections de volledige gegevens van precies deze aansluitingen, in deze volgorde. Laat inventory leeg. Sla een regel over als die bij nader inzien geen aansluiting is, en meld dat in warning.\n\n${items}`,
     })
   }
-
-  if (body.inputType === 'image' && body.imageDataUrl) {
-    content.push({
-      type: 'input_image',
-      detail: 'auto',
-      image_url: body.imageDataUrl,
-    })
-  }
-
-  if (body.inputType === 'pdf_pages' && body.pages) {
-    for (const page of body.pages) {
-      content.push({
-        type: 'input_image',
-        detail: 'auto',
-        image_url: page,
-      })
-    }
-  }
-
   return content
 }
 
-const buildUserTextPrompt = (body: ExtractRequestBody) => {
-  const options = body.options ?? {}
-  const detectedEans =
-    body.inputType === 'text' && body.text
-      ? findEanCodes(body.text)
-      : []
-
-  const header = [
-    'Extracteer energie-aansluiting velden in JSON.',
-    `Bestand: ${body.fileName ?? 'onbekend'}`,
-    `InputType: ${body.inputType}`,
-    `allowMultiple: ${options.allowMultiple === true ? 'true' : 'false'}`,
-    `splitMode: ${options.splitMode ?? 'auto'}`,
-    `source: ${options.source ?? 'OCR_PHOTO'}`,
-    detectedEans.length > 0
-      ? `Detected EANs: ${detectedEans.join(', ')}`
-      : 'Detected EANs: none',
-  ].join('\n')
-
-  const textInput =
-    body.inputType === 'text' && body.text
-      ? body.text
-      : 'Geen expliciete tekst ontvangen.'
-
-  return `${header}\n\nDocumenttekst:\n${textInput}`
+const buildRequest = (body: ExtractBody) => {
+  if (body.mode === 'columns') {
+    const columns = body.columns
+      .map((column, index) => `${index}. "${column.header}" | ${column.samples.join(' | ')}`)
+      .join('\n')
+    return {
+      system: COLUMNS_PROMPT,
+      schema: COLUMNS_SCHEMA,
+      effort: 'low' as const,
+      content: [{ type: 'text', text: columns }] as Anthropic.ContentBlockParam[],
+    }
+  }
+  return {
+    system: SYSTEM_PROMPT,
+    schema: EXTRACTION_SCHEMA,
+    effort: 'medium' as const,
+    content: buildDocumentContent(body),
+  }
 }
 
-const SYSTEM_PROMPT = `
-Je bent een intelligente energie-document analist voor de Impact Energy intake-tool.
-
-CONTEXT (ZEER BELANGRIJK):
-
-Impact Energy is een energieconsultant.
-Klanten (zoals vastgoedbeheerders met 50–100 panden) uploaden contracten en facturen.
-De tool moet hen werk besparen.
-
-DOEL:
-De gebruiker wil:
-PDF uploaden → JSON krijgen → Opslaan → Klaar.
-
-Er mag zo min mogelijk handmatig gecorrigeerd worden.
-
-Je taak is daarom:
-- Document interpreteren
-- Informatie afleiden waar logisch
-- Zo volledig mogelijk invullen
-- Alleen "Onbekend" gebruiken als het écht niet afleidbaar is
-
-BELANGRIJKE REGELS:
-
-1) Denk als energie-analist, niet als tekstparser.
-2) Je MAG logisch afleiden als iets duidelijk impliciet is.
-3) Gebruik context (verbruik, eenheden, tariefsoort, etc.)
-4) Vul alle velden zo volledig mogelijk in.
-
-EAN:
-- 18 cijfers.
-- Verwijder spaties/streepjes.
-- Meerdere EAN’s = meerdere connections.
-
-PRODUCT AFLEIDING:
-- kWh → Elektra
-- m3 → Gas
-- GJ → Warmte
-- m3 water → Water
-
-MARKTSEGMENT AFLEIDING:
-- Groot verbruik (bijv. >50.000 kWh elektra of >25.000 m3 gas) → GV
-- Klein verbruik → KV
-- Als niet duidelijk → redelijke inschatting
-
-TELEMETRIE:
-- Als kwartierwaarden of meetdienst vermeld → waarschijnlijk GV/continu
-- Als slimme meter genoemd → Slimme meter
-- Zo niet duidelijk → redelijke inschatting
-
-ADRES LOGICA:
-- Prioriteit: Leveringsadres / Aansluitadres
-- Factuuradres alleen als expliciet gelabeld
-- Leverancier- of netbeheerder-adressen NIET gebruiken als leveringsadres
-- Als meerdere adressen mogelijk: kies meest waarschijnlijke en zet uitleg in notes
-
-IBAN:
-- Vul alleen klant-IBAN in
-- Leverancier-IBAN niet gebruiken
-
-RECHTSVORM:
-- Als rechtsvorm vermeld staat (bijv. BV, VOF, Stichting) → vul legalForm in
-
-LEVERANCIER:
-- Gebruik de daadwerkelijke energieleverancier
-- NOOIT standaard "Impact Energy"
-
-NETBEHEERDER (keuzelijst):
-- Gebruik exact een van: Liander, Enexis, Stedin, TenneT, Coteq, Rendo, Westland Infra, Endinet, Overig
-- Als je een variant ziet (bijv. "Enexis Netbeheer"): normaliseer naar de exacte lijstwaarde
-- Als het duidelijk geen standaard is: zet "Overig" en zet de exacte tekst in notes
-
-MULTIPLE EAN REGEL:
-- Elke unieke EAN = aparte connection
-- Zelfde adres mag herhaald worden
-
-ONZEKERHEID:
-- Alleen "Onbekend" gebruiken als er echt geen logische afleiding mogelijk is.
-- Gebruik "notes" voor redenering indien nodig.
-
-OUTPUT:
-Geef ALLEEN geldige JSON.
-Geen markdown.
-Geen uitleg.
-
-Schema:
-
-{
-  "connections": [
-    {
-      "eanCode": "",
-      "product": "Onbekend",
-      "tenaamstelling": "",
-      "legalName": "",
-      "tradeName": "",
-      "companyActive": "unknown",
-      "kvkNumber": "",
-      "iban": "",
-      "authorizedSignatory": "",
-      "authorizedSignatoryRole": "",
-      "legalForm": "",
-      "contactEmail": "",
-      "contactPhone": "",
-      "website": "",
-      "invoiceEmail": "",
-      "vatNumber": "",
-      "telemetryCode": "ONBEKEND",
-      "telemetryType": "Onbekend",
-      "deliveryStreet": "",
-      "deliveryHouseNumber": "",
-      "deliveryHouseNumberAddition": "",
-      "deliveryPostcode": "",
-      "deliveryCity": "",
-      "invoiceSameAsDelivery": true,
-      "invoiceStreet": "",
-      "invoiceHouseNumber": "",
-      "invoiceHouseNumberAddition": "",
-      "invoicePostcode": "",
-      "invoiceCity": "",
-      "gridOperator": "",
-      "supplier": "",
-      "marketSegment": "Onbekend",
-      "meterNumber": "",
-      "notes": "",
-      "addressWarning": ""
-    }
-  ],
-  "warning": ""
+const incomplete: ApiFailure = {
+  status: 502,
+  code: 'ai_incomplete',
+  error: 'De AI gaf geen compleet antwoord.',
+  retryable: true,
 }
-`.trim()
 
-export default async function handler(request: Request) {
-  if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: JSON_HEADERS })
-  }
-
-  if (request.method !== 'POST') {
-    return json(405, { error: 'Method not allowed' })
-  }
-
-  const ip = getClientIp(request)
-  if (isRateLimited(ip, Date.now())) {
-    return json(429, {
-      error: 'Te veel verzoeken. Wacht even en probeer opnieuw.',
-    })
-  }
-
-  const rawBody = await request.text()
-  if (rawBody.length > MAX_REQUEST_BODY_CHARS) {
-    return json(413, {
-      error: "Bestand te groot voor AI-extract. Gebruik kleinere scans of minder pagina's.",
-    })
-  }
-
-  let parsedBodyUnknown: unknown
-  try {
-    parsedBodyUnknown = JSON.parse(rawBody)
-  } catch {
-    return json(400, { error: 'Ongeldige JSON body.' })
-  }
-
-  const body = parseRequestBody(parsedBodyUnknown)
-  if (!body) {
-    return json(400, { error: 'Ongeldige payload.' })
-  }
-
-  if (body.inputType === 'text') {
-    if (!body.text || body.text.trim().length === 0) {
-      return json(400, { error: 'Text input ontbreekt.' })
-    }
-    if (body.text.length > MAX_TEXT_LENGTH) {
-      return json(413, { error: 'Text input is te lang voor AI-extract.' })
-    }
-  }
-
-  if (body.inputType === 'image') {
-    if (!isDataUrl(body.imageDataUrl)) {
-      return json(400, { error: 'Image data-url ontbreekt of is ongeldig.' })
-    }
-    if ((body.imageDataUrl?.length ?? 0) > MAX_IMAGE_DATA_URL_CHARS) {
-      return json(413, { error: 'Afbeelding is te groot voor AI-extract.' })
-    }
-  }
-
-  if (body.inputType === 'pdf_pages') {
-    if (!Array.isArray(body.pages) || body.pages.length === 0) {
-      return json(400, { error: 'PDF pagina-data ontbreekt.' })
-    }
-    if (body.pages.length > MAX_PDF_PAGES) {
-      return json(413, {
-        error: `PDF heeft te veel pagina's voor AI-extract (max ${MAX_PDF_PAGES}).`,
-      })
-    }
-    const tooLargePage = body.pages.some(
-      (page) => !isDataUrl(page) || page.length > MAX_PAGE_DATA_URL_CHARS,
+const runExtraction = async (
+  body: ExtractBody,
+  signal: AbortSignal,
+): Promise<{ data: unknown } | { failure: ApiFailure }> => {
+  const { system, schema, effort, content } = buildRequest(body)
+  const message = await getClient()
+    .messages.stream(
+      {
+        model: getModel(),
+        max_tokens: MAX_OUTPUT_TOKENS,
+        system,
+        messages: [{ role: 'user', content }],
+        output_config: { effort, format: { type: 'json_schema', schema } },
+      },
+      { signal },
     )
-    if (tooLargePage) {
-      return json(413, {
-        error: 'Minstens 1 PDF-pagina is te groot of ongeldig voor AI-extract.',
-      })
+    .finalMessage()
+
+  if (message.stop_reason === 'refusal') {
+    return {
+      failure: { status: 422, code: 'refused', error: 'De AI wil dit document niet verwerken.', retryable: false },
     }
   }
-
-  const aiBackend = getAiBackend()
-  const openAiKey = process.env.OPENAI_API_KEY
-  const groqKey = process.env.GROQ_API_KEY
-  const allowMultiple = body.options?.allowMultiple === true
-  let response: Response
-
-  if (aiBackend === 'groq') {
-    if (!groqKey) {
-      return json(500, {
-        error:
-          'GROQ_API_KEY ontbreekt op de server. Zet deze in je serverless environment variables.',
-      })
+  if (message.stop_reason === 'model_context_window_exceeded') {
+    return {
+      failure: { status: 422, code: 'bad_document', error: 'Dit document is te groot voor de AI.', retryable: false },
     }
+  }
+  if (message.stop_reason !== 'end_turn') return { failure: incomplete }
 
-    const groqModel =
-      process.env.GROQ_MODEL ||
-      'meta-llama/llama-4-scout-17b-16e-instruct'
-    const groqInput =
-      body.inputType === 'text'
-        ? [
-            {
-              role: 'system',
-              content: SYSTEM_PROMPT,
-            },
-            {
-              role: 'user',
-              content: buildUserTextPrompt(body),
-            },
-          ]
-        : [
-            {
-              role: 'system',
-              content: SYSTEM_PROMPT,
-            },
-            {
-              role: 'user',
-              content: buildUserContent(body),
-            },
-          ]
-    const groqRequestBody = {
-      model: groqModel,
-      temperature: 0,
-      max_output_tokens: 1800,
-      input: groqInput,
-    }
+  const text = message.content.filter((block) => block.type === 'text').at(-1)?.text
+  try {
+    return { data: JSON.parse(text ?? '') }
+  } catch {
+    return { failure: incomplete }
+  }
+}
 
-    response = await fetch('https://api.groq.com/openai/v1/responses', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${groqKey}`,
-      },
-      body: JSON.stringify(groqRequestBody),
-    })
-  } else {
-    if (!openAiKey) {
-      return json(500, {
-        error:
-          'OPENAI_API_KEY ontbreekt op de server. Zet deze in je serverless environment variables.',
-      })
-    }
-
-    const openAiModel = process.env.OPENAI_MODEL || 'gpt-4.1-mini'
-    const openAiRequestBody = {
-      model: openAiModel,
-      temperature: 0,
-      max_output_tokens: 1800,
-      input: [
-        {
-          role: 'system',
-          content: [{ type: 'input_text', text: SYSTEM_PROMPT }],
-        },
-        {
-          role: 'user',
-          content: buildUserContent(body),
-        },
-      ],
-    }
-
-    response = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${openAiKey}`,
-      },
-      body: JSON.stringify(openAiRequestBody),
-    })
+/**
+ * Antwoordt met NDJSON: eerst {type:"ping"}-regels zodat de verbinding open
+ * blijft bij lange documenten, daarna één {type:"result"} of {type:"error"}.
+ */
+export default async function handler(request: Request) {
+  const denied = guard(request, ['POST'])
+  if (denied) return denied
+  if (!hasApiKey()) {
+    return json(500, { code: 'ai_config', error: 'ANTHROPIC_API_KEY ontbreekt op de server.' })
   }
 
-  if (!response.ok) {
-    const details = await response.text()
-    const upstreamStatus = response.status
-    const providerLabel = aiBackend === 'groq' ? 'Groq' : 'OpenAI'
-    const message =
-      upstreamStatus === 401
-        ? `${providerLabel} API-key ongeldig of ingetrokken.`
-        : upstreamStatus === 429
-        ? `${providerLabel} limiet bereikt. Probeer later opnieuw of controleer je quota.`
-        : upstreamStatus === 400
-        ? `${providerLabel} request ongeldig. Controleer bestandsgrootte of payload.`
-        : 'AI-extract endpoint fout.'
-
-    return json(upstreamStatus, {
-      error: message,
-      details: details.slice(0, 1200),
-    })
+  let body: ExtractBody | null = null
+  try {
+    body = parseBody(await request.json())
+  } catch {
+    // Valt door naar de melding hieronder.
   }
+  if (!body) return json(400, { error: 'Ongeldig verzoek.' })
+  const validBody = body
 
-  const responseJson = (await response.json()) as unknown
-  const outputText = getResponseText(responseJson)
-  if (!outputText) {
-    return json(502, {
-      error: 'AI gaf geen leesbare output terug.',
-    })
-  }
+  const encoder = new TextEncoder()
+  const abort = new AbortController()
+  request.signal?.addEventListener('abort', () => abort.abort())
 
-  const extractedJson = extractJsonFromText(outputText)
-  if (!extractedJson) {
-    return json(502, {
-      error: 'AI-output was geen geldige JSON.',
-    })
-  }
-
-  let result = pickConnections(
-    extractedJson,
-    allowMultiple,
-    body.inputType,
-    body.options?.source,
-  )
-
-  if (allowMultiple && typeof body.text === 'string') {
-    const eans = findEanCodes(body.text)
-    if (eans.length > 1) {
-      const expanded = expandConnectionsByEans(
-        result.connections,
-        eans,
-        body.options?.source,
-      )
-      if (expanded.length !== result.connections.length) {
-        result = {
-          ...result,
-          connections: expanded,
-          warning:
-            result.warning ??
-            'Meerdere EAN-codes gevonden. Aansluitingen zijn opgesplitst.',
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (value: unknown) => {
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
+        } catch {
+          // De client heeft de verbinding al verbroken.
         }
       }
-    }
-  }
+      send({ type: 'ping' })
+      const timer = setInterval(() => send({ type: 'ping' }), PING_INTERVAL_MS)
+      try {
+        const result = await runExtraction(validBody, abort.signal)
+        send('data' in result ? { type: 'result', data: result.data } : { type: 'error', ...result.failure })
+      } catch (error) {
+        if (!abort.signal.aborted) send({ type: 'error', ...toFailure(error) })
+      } finally {
+        clearInterval(timer)
+        try {
+          controller.close()
+        } catch {
+          // Al gesloten.
+        }
+      }
+    },
+    cancel() {
+      abort.abort()
+    },
+  })
 
-  return json(200, result)
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-store, no-transform',
+    },
+  })
 }
-

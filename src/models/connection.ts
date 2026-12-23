@@ -72,6 +72,12 @@ export interface Connection {
   status?: string
   notes?: string
   addressWarning?: string
+  /** Velden die de AI niet zeker wist of die niet in de brontekst stonden. */
+  uncertainFields?: string[]
+  /** Waar de gegevens vandaan komen, bijv. "factuur.pdf, pagina 3". */
+  origin?: string
+  /** Letterlijk citaat uit het document. */
+  evidence?: string
   createdAt: string
   source: ConnectionSource
 }

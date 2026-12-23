@@ -1,3 +1,6 @@
+import { guard, json } from '../_lib/http.js'
+import { getKvkApiKey, getKvkBaseUrl } from '../_lib/kvk.js'
+
 type KvkSearchItem = {
   kvkNumber: string
   vestigingsNumber?: string
@@ -9,41 +12,17 @@ type KvkSearchItem = {
   matchConfidence?: number
 }
 
-const JSON_HEADERS = {
-  'Content-Type': 'application/json; charset=utf-8',
-  'Cache-Control': 'no-store',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization',
-} as const
-
 const FETCH_TIMEOUT_MS = 8000
 
 export const config = {
   runtime: 'edge',
 }
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: JSON_HEADERS,
-  })
-
-const FORCED_BASE_URL = 'https://api.kvk.nl/test/api'
-const FORCED_API_KEY = 'l7xx1f2691f2520d487b902f4e0b57a0b197'
-
-const getBaseUrl = () => FORCED_BASE_URL
-const getApiKey = () => FORCED_API_KEY
 
 export default async function handler(request: Request) {
   try {
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: JSON_HEADERS })
-    }
-
-    if (request.method !== 'GET') {
-      return json(405, { error: 'Method not allowed' })
-    }
+    const denied = guard(request, ['GET'])
+    if (denied) return denied
 
     const url = new URL(request.url, 'http://localhost')
     const query = url.searchParams.get('q')?.trim() ?? ''
@@ -55,7 +34,7 @@ export default async function handler(request: Request) {
       Math.max(1, Number(url.searchParams.get('limit') ?? 10)),
     )
 
-    const apiKey = getApiKey()
+    const apiKey = getKvkApiKey()
     if (!apiKey) {
       return json(500, { error: 'KVK_API_KEY ontbreekt op de server.' })
     }
@@ -75,7 +54,7 @@ export default async function handler(request: Request) {
     let response: Response
     try {
       response = await fetch(
-        `${getBaseUrl()}/v2/zoeken?${params.toString()}`,
+        `${getKvkBaseUrl()}/v2/zoeken?${params.toString()}`,
         {
           headers: { apikey: apiKey },
           signal: controller.signal,
@@ -96,7 +75,7 @@ export default async function handler(request: Request) {
 
     if (!response.ok) {
       const details = await response.text()
-      return json(response.status, {
+      return json(502, {
         error: 'KVK zoeken mislukt.',
         details: details.slice(0, 800),
       })

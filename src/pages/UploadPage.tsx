@@ -27,7 +27,7 @@ const classifyFiles = (files: File[]) => {
   for (const file of files) {
     const name = file.name.toLowerCase()
     const type = file.type.toLowerCase()
-    if (type.startsWith('image/') || name.endsWith('.heic')) {
+    if (type.startsWith('image/') || /\.(heic|heif|jpe?g|png|webp)$/.test(name)) {
       photos.push(file)
       continue
     }
@@ -123,7 +123,7 @@ export const UploadPage = () => {
             id="upload-files"
             type="file"
             multiple
-            accept="image/*,.heic,application/pdf,.xlsx,.xls,.csv,.docx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/csv"
+            accept="image/*,.heic,.heif,application/pdf,.xlsx,.xls,.csv,.docx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/csv"
             className="hidden"
             onChange={(event) => {
               const files = Array.from(event.target.files ?? [])
@@ -185,7 +185,7 @@ export const UploadPage = () => {
           </div>
         </div>
         <p className="mt-3 text-xs text-slate-500">
-          Na Start verwerking zie je per bestand de status: lezen, OCR, extractie en klaar.
+          Lange PDF's en grote scans mogen ook. Per bestand zie je hoe ver het is.
         </p>
       </section>
 

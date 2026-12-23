@@ -1,9 +1,4 @@
-import * as XLSX from 'xlsx'
-import Papa from 'papaparse'
-import * as mammoth from 'mammoth/mammoth.browser'
 import {
-  CONNECTION_PRODUCTS,
-  MARKET_SEGMENTS,
   TELEMETRY_CODE_UNKNOWN,
   createDraftConnection,
   type Connection,
@@ -12,10 +7,12 @@ import {
   type ConnectionSource,
   type MarketSegment,
 } from '../models/connection'
+import { findEanCodes } from '../utils/ean'
+import { normalizePostcode } from '../utils/normalize'
 
 type ConnectionField = keyof Connection
 
-const LABEL_ALIASES: Record<ConnectionField, string[]> = {
+const LABEL_ALIASES: Partial<Record<ConnectionField, string[]>> = {
   id: ['id'],
   eanCode: [
     'ean',
@@ -23,13 +20,17 @@ const LABEL_ALIASES: Record<ConnectionField, string[]> = {
     'ean-code',
     'ean nr',
     'ean nummer',
+    'eancode',
+    'ean aansluiting',
     'aansluitnummer',
-    'ean nummer',
   ],
   product: [
     'product',
     'energieproduct',
     'soort product',
+    'soort energie',
+    'energiesoort',
+    'commodity',
     'energie type',
     'type product',
   ],
@@ -44,6 +45,7 @@ const LABEL_ALIASES: Record<ConnectionField, string[]> = {
     'klantnaam',
     'klant',
     'naam klant',
+    'naam',
   ],
   legalName: [
     'juridische naam',
@@ -80,8 +82,8 @@ const LABEL_ALIASES: Record<ConnectionField, string[]> = {
   invoiceEmail: ['factuur email', 'factuur e-mail', 'billing email'],
   vatNumber: ['btw', 'btw nummer', 'vat', 'vat number'],
   department: ['afdeling', 'department', 'dept'],
-  deliveryStreet: ['straat', 'straatnaam', 'straat naam', 'adres straat'],
-  deliveryHouseNumber: ['huisnummer', 'huis nummer', 'hnr', 'nr', 'huisnr', 'huis nr'],
+  deliveryStreet: ['adres', 'leveringsadres', 'aansluitadres', 'straat', 'straatnaam', 'straat naam', 'adres straat'],
+  deliveryHouseNumber: ['huisnummer', 'huis nummer', 'hnr', 'huisnr', 'huis nr'],
   deliveryHouseNumberAddition: [
     'toevoeging',
     'huisnummer toevoeging',
@@ -92,7 +94,7 @@ const LABEL_ALIASES: Record<ConnectionField, string[]> = {
   ],
   deliveryPostcode: ['postcode', 'post code', 'postal code', 'zip'],
   deliveryCity: ['plaats', 'stad', 'city', 'woonplaats'],
-  invoiceStreet: ['factuurstraat', 'straat factuur', 'factuuradres straat'],
+  invoiceStreet: ['factuuradres', 'factuurstraat', 'straat factuur', 'factuuradres straat'],
   invoiceHouseNumber: ['factuur huisnummer', 'huisnummer factuur', 'factuur huis nr'],
   invoiceHouseNumberAddition: [
     'factuur toevoeging',
@@ -111,8 +113,8 @@ const LABEL_ALIASES: Record<ConnectionField, string[]> = {
     'meet code',
   ],
   telemetryType: ['telemetrie', 'telemetry', 'telemetrie type', 'telemetrie aanwezig'],
-  meterNumber: ['meternummer', 'meter nummer', 'meter nr'],
-  annualUsageNormal: ['jaarverbruik hoog', 'jaarverbruik normaal', 'verbruik hoog', 'jaargebruik hoog'],
+  meterNumber: ['meternummer', 'meter nummer', 'meter nr', 'meternr'],
+  annualUsageNormal: ['jaarverbruik', 'verbruik', 'sjv', 'standaard jaarverbruik', 'jaarverbruik hoog', 'jaarverbruik normaal', 'verbruik hoog', 'jaargebruik hoog'],
   annualUsageLow: ['jaarverbruik laag', 'verbruik laag', 'jaargebruik laag'],
   status: ['status', 'fase'],
   notes: ['notities', 'opmerking', 'remarks', 'opmerkingen'],
@@ -131,7 +133,7 @@ const ADDRESS_IGNORE_WORDS = ['leverancier', 'netbeheerder', 'afzender']
 
 const GENERIC_ADDRESS_ALIASES = ['adres', 'locatie adres', 'adres locatie', 'adresregel', 'adres regel']
 
-const normalizeLabel = (value: string) =>
+export const normalizeLabel = (value: string) =>
   value
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
@@ -157,7 +159,23 @@ const levenshtein = (a: string, b: string) => {
   return matrix[a.length][b.length]
 }
 
-const matchLabelToField = (label: string): ConnectionField | null => {
+// Interne velden mogen nooit uit een bestand komen: een kolom "ID" zou anders
+// bestaande aansluitingen overschrijven.
+const INTERNAL_FIELDS = new Set<ConnectionField>(['id', 'createdAt', 'source', 'addressWarning'])
+const ALIAS_LIST = (Object.entries(LABEL_ALIASES) as Array<[ConnectionField, string[]]>)
+  .filter(([field]) => !INTERNAL_FIELDS.has(field))
+  .flatMap(([field, aliases]) => aliases.map((alias) => ({ field, alias: normalizeLabel(alias) })))
+
+const INVOICE_VARIANTS: Partial<Record<ConnectionField, ConnectionField>> = {
+  deliveryStreet: 'invoiceStreet',
+  deliveryHouseNumber: 'invoiceHouseNumber',
+  deliveryHouseNumberAddition: 'invoiceHouseNumberAddition',
+  deliveryPostcode: 'invoicePostcode',
+  deliveryCity: 'invoiceCity',
+  contactEmail: 'invoiceEmail',
+}
+
+export const matchLabelToField = (label: string): ConnectionField | null => {
   const normalized = normalizeLabel(label)
   if (!normalized) return null
 
@@ -168,41 +186,37 @@ const matchLabelToField = (label: string): ConnectionField | null => {
     return 'telemetryType'
   }
 
-  let bestField: ConnectionField | null = null
-  let bestScore = Number.POSITIVE_INFINITY
+  // Van zeker naar onzeker: exact, daarna het langste alias dat als hele woorden
+  // in het label staat, en pas dan een kleine typefout.
+  for (const { field, alias } of ALIAS_LIST) {
+    if (alias === normalized) return field
+  }
 
-  for (const [field, aliases] of Object.entries(LABEL_ALIASES)) {
-    for (const alias of aliases) {
-      const aliasNormalized = normalizeLabel(alias)
-      if (!aliasNormalized) continue
-      if (normalized === aliasNormalized) return field as ConnectionField
-      if (normalized.includes(aliasNormalized) || aliasNormalized.includes(normalized)) {
-        if (normalized.length > 2) return field as ConnectionField
-      }
-      const distance = levenshtein(normalized, aliasNormalized)
-      const score = distance / Math.max(normalized.length, aliasNormalized.length)
-      if (score < bestScore) {
-        bestScore = score
-        bestField = field as ConnectionField
-      }
+  let best: { field: ConnectionField; length: number } | null = null
+  for (const { field, alias } of ALIAS_LIST) {
+    if (alias.length < 3 || !` ${normalized} `.includes(` ${alias} `)) continue
+    if (!best || alias.length > best.length) best = { field, length: alias.length }
+  }
+  if (best) return INVOICE_VARIANTS[best.field] && /\b(factuur|facturatie)/.test(normalized)
+    ? INVOICE_VARIANTS[best.field]!
+    : best.field
+
+  let bestField: ConnectionField | null = null
+  let bestScore = 0.2
+  for (const { field, alias } of ALIAS_LIST) {
+    if (alias.length < 5) continue
+    const score = levenshtein(normalized, alias) / Math.max(normalized.length, alias.length)
+    if (score <= bestScore) {
+      bestScore = score
+      bestField = field
     }
   }
-
-  return bestScore <= 0.25 ? bestField : null
+  return bestField
 }
 
-const normalizeEAN = (value: string) => value.replace(/\D/g, '').slice(0, 18)
+export const normalizeEAN = (value: string) => value.replace(/\D/g, '').slice(0, 18)
 
-const normalizePostcode = (value: string) => {
-  const trimmed = value.trim().toUpperCase()
-  const noSpace = trimmed.replace(/\s+/g, '')
-  if (/^\d{4}[A-Z]{2}$/.test(noSpace)) {
-    return `${noSpace.slice(0, 4)} ${noSpace.slice(4)}`
-  }
-  return trimmed
-}
-
-const normalizeProduct = (value: string): ConnectionProduct | undefined => {
+export const normalizeProduct = (value: string): ConnectionProduct | undefined => {
   const normalized = value.toLowerCase()
   if (normalized.includes('elek')) return 'Elektra'
   if (normalized.includes('gas')) return 'Gas'
@@ -214,7 +228,7 @@ const normalizeProduct = (value: string): ConnectionProduct | undefined => {
   return undefined
 }
 
-const normalizeMarketSegment = (value: string): MarketSegment | undefined => {
+export const normalizeMarketSegment = (value: string): MarketSegment | undefined => {
   const normalized = value.toLowerCase()
   const match = value.toUpperCase().match(/\b(KV|GV)\b/)
   if (match) return match[1] as MarketSegment
@@ -229,7 +243,7 @@ const normalizeMarketSegment = (value: string): MarketSegment | undefined => {
   return undefined
 }
 
-const normalizeTelemetry = (value: string) => {
+export const normalizeTelemetry = (value: string) => {
   const normalized = value.toLowerCase()
   if (normalized.includes('slim')) {
     return 'Slimme meter'
@@ -267,7 +281,7 @@ const normalizeTelemetry = (value: string) => {
   return value.trim()
 }
 
-const normalizeTelemetryCode = (value: string) => {
+export const normalizeTelemetryCode = (value: string) => {
   const normalized = value.trim()
   if (!normalized) return ''
   const lower = normalized.toLowerCase()
@@ -282,16 +296,16 @@ const normalizeTelemetryCode = (value: string) => {
   return normalized.toUpperCase().replace(/\s+/g, '')
 }
 
-const normalizeIban = (value: string) =>
+export const normalizeIban = (value: string) =>
   value.replace(/\s+/g, '').toUpperCase()
 
-const parseAddress = (value: string) => {
+export const parseAddress = (value: string) => {
   const trimmed = value.trim()
   const cleaned = trimmed.split(',')[0].trim()
   if (!cleaned || cleaned.includes(':')) return null
   const digitCount = cleaned.replace(/\D/g, '').length
   if (digitCount > 6) return null
-  const match = cleaned.match(/^(.+?)\s+(\d{1,6})\s*([A-Za-z0-9\-\/]*)?$/)
+  const match = cleaned.match(/^(.+?)\s+(\d{1,6})\s*([A-Za-z0-9\-/]*)?$/)
   if (!match) return null
   return {
     street: match[1].trim(),
@@ -308,7 +322,7 @@ const lineHasIgnoreWord = (line: string) => {
 }
 
 const getValueAfterSeparator = (line: string) => {
-  const match = line.match(/[:\-]\s*(.+)$/)
+  const match = line.match(/[:-]\s*(.+)$/)
   return match?.[1]?.trim() ?? ''
 }
 
@@ -358,21 +372,10 @@ const selectAddressCandidate = (
   }
 }
 
-const findEanCodes = (text: string) => {
-  const matches = text.match(/(?:\d[\s-]?){18}/g) ?? []
-  return Array.from(
-    new Set(
-      matches
-        .map((match) => match.replace(/\D/g, ''))
-        .filter((value) => value.length === 18),
-    ),
-  )
-}
-
 const POSTCODE_CITY_REGEX =
-  /(\d{4}\s?[A-Z]{2}|\d{4})\s+([A-Za-z][A-Za-z\s\-]+)(?:,|$)/
+  /(\d{4}\s?[A-Z]{2}|\d{4})\s+([A-Za-z][A-Za-z\s-]+)(?:,|$)/
 
-const findPostcodeAndCity = (text: string, skipSupplier = true) => {
+export const findPostcodeAndCity = (text: string, skipSupplier = true) => {
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.replace(/[.,;]+$/, '').trim())
@@ -700,10 +703,10 @@ const extractFieldsFromBlock = (block: string) => {
   }
 
   for (const line of lines) {
-    const labelValueMatch = line.match(/^(.+?)[\:\-]\s*(.+)$/)
+    const labelValueMatch = line.match(/^(.+?)[:-]\s*(.+)$/)
     const spacedMatch = line.match(/^(.+?)\s{2,}(.+)$/)
     const looseMatch = line.match(
-      /^([A-Za-z][A-Za-z0-9\s\/-]{2,25})\s+(.+)$/,
+      /^([A-Za-z][A-Za-z0-9\s/-]{2,25})\s+(.+)$/,
     )
     const match = labelValueMatch ?? spacedMatch ?? looseMatch
     if (match) {
@@ -873,306 +876,3 @@ export const extractConnectionsFromText = (
     ),
   )
 }
-
-const mapHeadersToFields = (headers: string[]) => {
-  const mapping: Record<string, ConnectionField | null> = {}
-  for (const header of headers) {
-    const field = matchLabelToField(header)
-    mapping[header] = field
-  }
-  return mapping
-}
-
-const mapRowsToConnections = (
-  rows: Record<string, unknown>[],
-  source: ConnectionSource,
-): {
-  connections: ConnectionDraft[]
-  unmappedHeaders: string[]
-  mappedHeaders: Record<string, ConnectionField>
-} => {
-  if (rows.length === 0) {
-    return { connections: [], unmappedHeaders: [], mappedHeaders: {} }
-  }
-
-  const headers = Object.keys(rows[0])
-  const mapping = mapHeadersToFields(headers)
-  const mappedHeaders: Record<string, ConnectionField> = {}
-  const unmappedHeaders: string[] = []
-
-  for (const [header, field] of Object.entries(mapping)) {
-    if (field) mappedHeaders[header] = field
-    else unmappedHeaders.push(header)
-  }
-
-  const connections = rows.map((row) => {
-    const draft = createDraftConnection(source)
-    const mutableDraft = draft as Record<string, unknown>
-    for (const header of headers) {
-      const field = mapping[header]
-      if (!field) continue
-      const normalizedValue = normalizeExcelValue(field, row[header])
-      if (normalizedValue === '') continue
-      if (
-        field === 'deliveryStreet' &&
-        typeof normalizedValue === 'string' &&
-        !draft.deliveryHouseNumber
-      ) {
-        const address = parseAddress(normalizedValue)
-        if (address) {
-          draft.deliveryStreet = address.street
-          draft.deliveryHouseNumber = address.houseNumber
-          if (address.houseNumberAddition) {
-            draft.deliveryHouseNumberAddition = address.houseNumberAddition
-          }
-          continue
-        }
-      }
-      if (
-        field === 'invoiceStreet' &&
-        typeof normalizedValue === 'string' &&
-        !draft.invoiceHouseNumber
-      ) {
-        const address = parseAddress(normalizedValue)
-        if (address) {
-          draft.invoiceStreet = address.street
-          draft.invoiceHouseNumber = address.houseNumber
-          if (address.houseNumberAddition) {
-            draft.invoiceHouseNumberAddition = address.houseNumberAddition
-          }
-          draft.invoiceSameAsDelivery = false
-          continue
-        }
-      }
-      mutableDraft[field] = normalizedValue
-    }
-    if (
-      (!draft.deliveryPostcode || !draft.deliveryCity) &&
-      typeof row['Postcode'] === 'string'
-    ) {
-      const postcodeCity = findPostcodeAndCity(String(row['Postcode']))
-      if (postcodeCity) {
-        draft.deliveryPostcode ??= postcodeCity.postcode
-        draft.deliveryCity ??= postcodeCity.city
-      }
-    }
-    if (!draft.product) {
-      const product = normalizeProduct(JSON.stringify(row))
-      if (product) draft.product = product
-    }
-    if (!draft.marketSegment) {
-      const segment = normalizeMarketSegment(JSON.stringify(row))
-      if (segment) draft.marketSegment = segment
-    }
-    if (
-      draft.invoiceStreet ||
-      draft.invoiceHouseNumber ||
-      draft.invoicePostcode ||
-      draft.invoiceCity
-    ) {
-      draft.invoiceSameAsDelivery = false
-    }
-    return draft
-  })
-
-  return { connections, unmappedHeaders, mappedHeaders }
-}
-
-const normalizeExcelValue = (field: ConnectionField, raw: unknown) => {
-  if (raw === null || raw === undefined) return ''
-  const value = String(raw).trim()
-  if (!value) return ''
-  switch (field) {
-    case 'eanCode':
-      return normalizeEAN(value)
-    case 'deliveryPostcode':
-    case 'invoicePostcode':
-      return normalizePostcode(value)
-    case 'kvkNumber':
-      return value.replace(/\D/g, '')
-    case 'product': {
-      return normalizeProduct(value) ?? value
-    }
-    case 'marketSegment': {
-      return normalizeMarketSegment(value) ?? value
-    }
-    case 'telemetryType': {
-      return normalizeTelemetry(value)
-    }
-    case 'telemetryCode': {
-      return normalizeTelemetryCode(value)
-    }
-    case 'companyActive': {
-      const normalized = value.toLowerCase()
-      if (['active', 'actief', 'ja', 'yes', 'true', '1'].includes(normalized)) {
-        return 'active'
-      }
-      if (
-        ['inactive', 'inactief', 'nee', 'no', 'false', '0', 'gesloten'].includes(
-          normalized,
-        )
-      ) {
-        return 'inactive'
-      }
-      if (['unknown', 'onbekend', 'nvt', 'n.v.t.'].includes(normalized)) {
-        return 'unknown'
-      }
-      return value
-    }
-    case 'iban': {
-      return normalizeIban(value)
-    }
-    case 'invoiceSameAsDelivery': {
-      const normalized = value.toLowerCase()
-      if (['ja', 'yes', 'true', '1'].includes(normalized)) return true
-      if (['nee', 'no', 'false', '0'].includes(normalized)) return false
-      return ''
-    }
-    default:
-      return value
-  }
-}
-
-export const extractConnectionsFromExcelFile = async (
-  file: File,
-): Promise<{
-  connections: ConnectionDraft[]
-  unmappedHeaders: string[]
-  mappedHeaders: Record<string, ConnectionField>
-}> => {
-  const buffer = await file.arrayBuffer()
-  const workbook = XLSX.read(buffer, { type: 'array' })
-  const sheetName = workbook.SheetNames[0]
-  if (!sheetName) {
-    return { connections: [], unmappedHeaders: [], mappedHeaders: {} }
-  }
-  const sheet = workbook.Sheets[sheetName]
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-    defval: '',
-  })
-  return mapRowsToConnections(rows, 'EXCEL')
-}
-
-export const excelFileToText = async (
-  file: File,
-  maxRows = 200,
-): Promise<{ text: string; truncatedRows: number }> => {
-  const buffer = await file.arrayBuffer()
-  const workbook = XLSX.read(buffer, { type: 'array' })
-  const sheetName = workbook.SheetNames[0]
-  if (!sheetName) {
-    return { text: '', truncatedRows: 0 }
-  }
-  const sheet = workbook.Sheets[sheetName]
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-    defval: '',
-  })
-  if (rows.length === 0) {
-    return { text: '', truncatedRows: 0 }
-  }
-
-  const headers = Object.keys(rows[0])
-  const usableRows = rows.slice(0, maxRows)
-  const lines = usableRows.map((row, index) => {
-    const pairs = headers
-      .map((header) => {
-        const value = row[header]
-        const normalized =
-          value === null || value === undefined ? '' : String(value).trim()
-        return normalized ? `${header}: ${normalized}` : ''
-      })
-      .filter(Boolean)
-      .join(' | ')
-    return `Rij ${index + 1}: ${pairs}`
-  })
-  const truncatedRows = Math.max(0, rows.length - usableRows.length)
-  const text = [
-    `Excel sheet: ${sheetName}`,
-    `Kolommen: ${headers.join(', ')}`,
-    ...lines,
-  ].join('\n')
-
-  return { text, truncatedRows }
-}
-
-export const csvFileToText = async (
-  file: File,
-  maxRows = 200,
-): Promise<{ text: string; truncatedRows: number }> => {
-  const content = await file.text()
-  const parsed = Papa.parse<Record<string, unknown>>(content, {
-    header: true,
-    skipEmptyLines: true,
-  })
-  const parsedRows = (parsed.data ?? []) as Record<string, unknown>[]
-  const rows = parsedRows.filter((row) =>
-    Object.values(row ?? {}).some((value) =>
-      String(value ?? '').trim(),
-    ),
-  )
-  if (rows.length === 0) {
-    return { text: '', truncatedRows: 0 }
-  }
-  const headers = Object.keys(rows[0])
-  const usableRows = rows.slice(0, maxRows)
-  const lines = usableRows.map((row, index) => {
-    const pairs = headers
-      .map((header) => {
-        const value = row[header]
-        const normalized =
-          value === null || value === undefined ? '' : String(value).trim()
-        return normalized ? `${header}: ${normalized}` : ''
-      })
-      .filter(Boolean)
-      .join(' | ')
-    return `Rij ${index + 1}: ${pairs}`
-  })
-  const truncatedRows = Math.max(0, rows.length - usableRows.length)
-  const text = [
-    'CSV-bestand',
-    `Kolommen: ${headers.join(', ')}`,
-    ...lines,
-  ].join('\n')
-
-  return { text, truncatedRows }
-}
-
-export const extractConnectionsFromCsvFile = async (
-  file: File,
-): Promise<{
-  connections: ConnectionDraft[]
-  unmappedHeaders: string[]
-  mappedHeaders: Record<string, ConnectionField>
-}> => {
-  const content = await file.text()
-  const parsed = Papa.parse<Record<string, unknown>>(content, {
-    header: true,
-    skipEmptyLines: true,
-  })
-  const parsedRows = (parsed.data ?? []) as Record<string, unknown>[]
-  const rows = parsedRows.filter((row) =>
-    Object.values(row ?? {}).some((value) =>
-      String(value ?? '').trim(),
-    ),
-  )
-  return mapRowsToConnections(rows, 'EXCEL')
-}
-
-export const docxFileToText = async (
-  file: File,
-  maxChars = 240000,
-): Promise<{ text: string; truncated: boolean }> => {
-  const buffer = await file.arrayBuffer()
-  const result = await mammoth.extractRawText({ arrayBuffer: buffer })
-  const raw = result.value ?? ''
-  const normalized = raw.replace(/\r\n/g, '\n').trim()
-  if (normalized.length > maxChars) {
-    return { text: normalized.slice(0, maxChars), truncated: true }
-  }
-  return { text: normalized, truncated: false }
-}
-
-export const getKnownFields = () => ({
-  products: CONNECTION_PRODUCTS,
-  marketSegments: MARKET_SEGMENTS,
-})

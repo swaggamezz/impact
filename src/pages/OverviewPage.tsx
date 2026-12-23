@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useConnections } from '../hooks/useConnections'
 import { createDraftConnection } from '../models/connection'
@@ -16,15 +16,8 @@ export const OverviewPage = () => {
     (connection) => Object.keys(validateConnection(connection)).length > 0,
   ).length
 
-  useEffect(() => {
-    if (connections.length === 0) {
-      setBulkBaseId('')
-      return
-    }
-    if (!connections.some((connection) => connection.id === bulkBaseId)) {
-      setBulkBaseId(connections[0].id)
-    }
-  }, [connections, bulkBaseId])
+  const bulkBase =
+    connections.find((connection) => connection.id === bulkBaseId) ?? connections[0]
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Weet je zeker dat je deze aansluiting wilt verwijderen?')) {
@@ -45,7 +38,7 @@ export const OverviewPage = () => {
   const handleBulkCreate = async () => {
     setBulkNotice('')
     setBulkError('')
-    const base = connections.find((connection) => connection.id === bulkBaseId)
+    const base = bulkBase
     if (!base) {
       setBulkError('Kies eerst een basis-aansluiting.')
       return
@@ -77,7 +70,7 @@ export const OverviewPage = () => {
       marketSegment: base.marketSegment,
     }))
 
-    await saveConnections([...connections, ...newConnections])
+    await saveConnections(newConnections)
     await refresh()
     setBulkNotice(
       `${count} nieuwe aansluiting${count === 1 ? '' : 'en'} toegevoegd.`,
@@ -147,7 +140,7 @@ export const OverviewPage = () => {
               </label>
               <select
                 id="bulkBase"
-                value={bulkBaseId}
+                value={bulkBase?.id ?? ''}
                 onChange={(event) => setBulkBaseId(event.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-200"
               >

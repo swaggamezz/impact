@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createContext, useContext, useMemo, useState } from 'react'
 
 interface UploadState {
@@ -8,9 +8,9 @@ interface UploadState {
 }
 
 interface UploadContextValue extends UploadState {
-  setPhotoFiles: (files: File[]) => void
-  setPdfFiles: (files: File[]) => void
-  setExcelFiles: (files: File[]) => void
+  setPhotoFiles: Dispatch<SetStateAction<File[]>>
+  setPdfFiles: Dispatch<SetStateAction<File[]>>
+  setExcelFiles: Dispatch<SetStateAction<File[]>>
   clearUploads: () => void
 }
 
@@ -41,6 +41,7 @@ export const UploadProvider = ({ children }: { children: ReactNode }) => {
   return <UploadContext.Provider value={value}>{children}</UploadContext.Provider>
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useUploads = () => {
   const ctx = useContext(UploadContext)
   if (!ctx) {

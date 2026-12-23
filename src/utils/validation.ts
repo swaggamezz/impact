@@ -6,6 +6,7 @@ import {
   TELEMETRY_CODE_UNKNOWN,
   TELEMETRY_OPTIONS,
 } from '../models/connection'
+import { hasValidEanChecksum } from './ean'
 
 export type ConnectionValidationErrors = Partial<
   Record<keyof Connection, string>
@@ -252,6 +253,15 @@ export const validateConnectionWarnings = (
   connection: ConnectionDraft,
 ): ConnectionValidationWarnings => {
   const warnings: ConnectionValidationWarnings = {}
+  for (const field of connection.uncertainFields ?? []) {
+    if (hasValue(connection[field as keyof ConnectionDraft])) {
+      warnings[field as keyof Connection] = 'Niet zeker gelezen. Controleer dit met het document.'
+    }
+  }
+  if (isValidEAN(connection.eanCode) && !hasValidEanChecksum(connection.eanCode)) {
+    warnings.eanCode =
+      'Het controlecijfer van deze EAN klopt niet. Waarschijnlijk zit er een lees- of typefout in.'
+  }
   if (connection.product === 'Onbekend') {
     warnings.product = 'Product staat op Onbekend. Controleer dit indien mogelijk.'
   }
@@ -290,6 +300,11 @@ export const getFieldConfidence = (
 
   if (isAddressField && connection.addressWarning) {
     return 'laag'
+  }
+
+  if (connection.uncertainFields?.includes(field)) return 'laag'
+  if (field === 'eanCode' && connection.source !== 'MANUAL') {
+    return hasValidEanChecksum(connection.eanCode) ? 'hoog' : 'laag'
   }
 
   if (connection.source === 'MANUAL' || connection.source === 'EXCEL') {

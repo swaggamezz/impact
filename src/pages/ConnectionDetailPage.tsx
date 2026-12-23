@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ConnectionForm } from '../components/ConnectionForm'
 import { createDraftConnection, type ConnectionDraft } from '../models/connection'
 import { deleteConnection, getConnectionById, saveConnection } from '../services/storageService'
+import { applyFieldChange } from '../utils/editConnection'
 import { validateConnection } from '../utils/validation'
 
 const FIELD_LABELS: Partial<Record<keyof ConnectionDraft, string>> = {
@@ -75,14 +76,7 @@ export const ConnectionDetailPage = () => {
   )
 
   const handleChange = (field: keyof ConnectionDraft, value: string | boolean) => {
-    let nextValue: string | boolean = value
-    if (
-      typeof value === 'string' &&
-      field.toLowerCase().includes('postcode')
-    ) {
-      nextValue = value.toUpperCase()
-    }
-    setConnection((prev) => (prev ? { ...prev, [field]: nextValue } : prev))
+    setConnection((prev) => (prev ? applyFieldChange(prev, field, value) : prev))
   }
 
   const handleSave = async () => {

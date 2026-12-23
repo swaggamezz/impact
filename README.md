@@ -4,7 +4,7 @@ Mobile-first PWA intake-tool voor Impact Energy (consultant, geen leverancier).
 
 ## Stack
 - React + Vite + TypeScript + Tailwind
-- OCR: `tesseract.js` + `pdfjs-dist`
+- Documenten lezen: Claude API, `pdfjs-dist`, `pdf-lib`
 - Import/export: `xlsx` + `jspdf`
 - Opslag: IndexedDB (fallback localStorage)
 
@@ -29,42 +29,18 @@ npm test
 npm run build
 ```
 
-## AI Extractie (serverless)
-De frontend kan lokaal OCR doen (`localOCR`) of AI extractie (`aiExtract`).
-
-### 1) Frontend env
-Gebruik `.env.example` als basis.
+## Instellen
+Zet op de server (bijv. Vercel, Settings > Environment Variables):
 
 ```env
-VITE_EXTRACT_PROVIDER=aiExtract
-VITE_AI_EXTRACT_ENDPOINT=/api/extract
+ANTHROPIC_API_KEY=...
+APP_ACCESS_CODE=...
 ```
 
-### 2) Serverless env (NIET in frontend)
-Zet op je host (bijv. Vercel/Netlify):
-
-```env
-OPENAI_API_KEY=...
-OPENAI_MODEL=gpt-4.1-mini
-```
-
-### 3) Endpoint
-Serverless endpoint staat in:
-- `api/extract.ts`
-
-Kenmerken:
-- PDF wordt altijd 1 aansluiting
-- rate limit + payload limieten
-- fallback naar lokale OCR als AI faalt
-- `supplier` wordt nooit automatisch `Impact Energy`
+Zonder `APP_ACCESS_CODE` weigert de API alle verzoeken. Zie `.env.example` voor de overige variabelen. Lokaal zet je dezelfde variabelen in `.env.local`; de toegangscode is daar niet nodig.
 
 ## Deploy
-
-### Statisch (zonder AI endpoint)
-Upload `dist/` naar static hosting.
-
-### Met AI endpoint
-Gebruik een platform met serverless functies (bijv. Vercel/Netlify), zodat `/api/extract` beschikbaar is.
+Gebruik een platform met serverless functies (Vercel). Alleen statisch hosten kan met `VITE_EXTRACT_PROVIDER=localOCR`, maar dan leest de app documenten met Tesseract en dat is veel minder betrouwbaar.
 
 ## Uitgebreide documentatie
 Zie:

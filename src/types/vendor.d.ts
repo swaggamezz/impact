@@ -25,4 +25,7 @@ declare module 'mammoth/mammoth.browser' {
   export function extractRawText(options: {
     arrayBuffer: ArrayBuffer
   }): Promise<ExtractResult>
+  export function convertToHtml(options: {
+    arrayBuffer: ArrayBuffer
+  }): Promise<ExtractResult>
 }

@@ -57,7 +57,7 @@ export const FormField = ({
             >
               ?
             </button>
-            <span className="pointer-events-none absolute left-1/2 top-full z-10 mt-2 w-56 -translate-x-1/2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-normal text-slate-600 opacity-0 shadow-lg transition group-hover:opacity-100 group-focus-within:opacity-100">
+            <span className="pointer-events-none absolute hidden left-1/2 top-full z-10 mt-2 w-56 -translate-x-1/2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-normal text-slate-600 shadow-lg group-focus-within:block group-hover:block">
               {helpText}
             </span>
           </span>

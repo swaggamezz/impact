@@ -1,3 +1,4 @@
+import { isEmptyValue } from '../utils/mergeConnections'
 import type { ConnectionDraft } from '../models/connection'
 import type { KvkProfile, KvkSignatory } from '../types/kvk'
 
@@ -10,7 +11,6 @@ export const buildKvkPatch = (
 ): Partial<ConnectionDraft> => {
   const patch: Partial<ConnectionDraft> = {
     kvkNumber: profile.kvkNumber,
-    invoiceSameAsDelivery: false,
   }
 
   const name = profile.legalName || profile.tradeName
@@ -44,23 +44,45 @@ export const buildKvkPatch = (
   }
 
   const address = pickInvoiceAddress(profile)
-  if (address?.street) patch.invoiceStreet = address.street
-  if (address?.houseNumber) {
-    patch.invoiceHouseNumber = address.houseNumber
+  if (address?.street) {
+    // Als geheel vervangen, anders blijft bijv. een oude toevoeging staan.
+    patch.invoiceSameAsDelivery = false
+    patch.invoiceStreet = address.street
+    patch.invoiceHouseNumber = address.houseNumber ?? ''
+    patch.invoiceHouseNumberAddition = address.addition ?? ''
+    patch.invoicePostcode = address.postcode ?? ''
+    patch.invoiceCity = address.city ?? ''
   }
-  if (address?.addition) {
-    patch.invoiceHouseNumberAddition = address.addition
-  }
-  if (address?.postcode) patch.invoicePostcode = address.postcode
-  if (address?.city) patch.invoiceCity = address.city
 
   return patch
 }
 
-export const applyKvkPatch = (
+const INVOICE_FIELDS = [
+  'invoiceStreet',
+  'invoiceHouseNumber',
+  'invoiceHouseNumberAddition',
+  'invoicePostcode',
+  'invoiceCity',
+] as const
+
+/**
+ * Vult alleen lege velden aan. Wat er op de factuur of het contract staat gaat
+ * voor, want dat kan bewust afwijken van het KvK-register.
+ */
+export const fillFromKvk = (
   connection: ConnectionDraft,
   patch: Partial<ConnectionDraft>,
-) => ({
-  ...connection,
-  ...patch,
-})
+): ConnectionDraft => {
+  const next = { ...connection } as Record<string, unknown>
+  const invoiceFields = new Set<string>(INVOICE_FIELDS)
+  for (const [field, value] of Object.entries(patch)) {
+    if (field === 'invoiceSameAsDelivery' || invoiceFields.has(field)) continue
+    if (isEmptyValue(next[field]) && !isEmptyValue(value)) next[field] = value
+  }
+  const hasInvoiceAddress = INVOICE_FIELDS.some((field) => !isEmptyValue(connection[field]))
+  if (!hasInvoiceAddress && patch.invoiceStreet) {
+    for (const field of INVOICE_FIELDS) next[field] = patch[field]
+    next.invoiceSameAsDelivery = false
+  }
+  return next as ConnectionDraft
+}

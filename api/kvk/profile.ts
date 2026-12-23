@@ -1,3 +1,6 @@
+import { guard, json } from '../_lib/http.js'
+import { getKvkApiKey, getKvkBaseUrl } from '../_lib/kvk.js'
+
 type KvkAddress = {
   street: string
   houseNumber: string
@@ -30,31 +33,12 @@ type KvkProfile = {
   website?: string
 }
 
-const JSON_HEADERS = {
-  'Content-Type': 'application/json; charset=utf-8',
-  'Cache-Control': 'no-store',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization',
-} as const
-
 const FETCH_TIMEOUT_MS = 8000
 
 export const config = {
   runtime: 'edge',
 }
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: JSON_HEADERS,
-  })
-
-const FORCED_BASE_URL = 'https://api.kvk.nl/test/api'
-const FORCED_API_KEY = 'l7xx1f2691f2520d487b902f4e0b57a0b197'
-
-const getBaseUrl = () => FORCED_BASE_URL
-const getApiKey = () => FORCED_API_KEY
 
 const toCleanString = (value: unknown) =>
   typeof value === 'string' ? value.trim() : ''
@@ -193,7 +177,7 @@ const parseCompanyActive = (data: {
 const parseFullAddress = (value: string): KvkAddress | undefined => {
   const cleaned = value.trim()
   const match = cleaned.match(
-    /^(.+?)\s+(\d{1,6})\s*([A-Za-z0-9\-\/]*)?\s+(\d{4}\s?[A-Z]{2})\s+(.+)$/,
+    /^(.+?)\s+(\d{1,6})\s*([A-Za-z0-9\-/]*)?\s+(\d{4}\s?[A-Z]{2})\s+(.+)$/,
   )
   if (!match) return undefined
   return {
@@ -222,13 +206,8 @@ const fetchWithTimeout = async (url: string, apiKey: string) => {
 
 export default async function handler(request: Request) {
   try {
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: JSON_HEADERS })
-    }
-
-    if (request.method !== 'GET') {
-      return json(405, { error: 'Method not allowed' })
-    }
+    const denied = guard(request, ['GET'])
+    if (denied) return denied
 
     const url = new URL(request.url, 'http://localhost')
     const kvkNumber = url.searchParams.get('kvkNumber')?.trim() ?? ''
@@ -237,7 +216,7 @@ export default async function handler(request: Request) {
       return json(400, { error: 'KvK-nummer is ongeldig.' })
     }
 
-    const apiKey = getApiKey()
+    const apiKey = getKvkApiKey()
     if (!apiKey) {
       return json(500, { error: 'KVK_API_KEY ontbreekt op de server.' })
     }
@@ -245,7 +224,7 @@ export default async function handler(request: Request) {
     let basisResponse: Response
     try {
       basisResponse = await fetchWithTimeout(
-        `${getBaseUrl()}/v1/basisprofielen/${kvkNumber}`,
+        `${getKvkBaseUrl()}/v1/basisprofielen/${kvkNumber}`,
         apiKey,
       )
     } catch (error) {
@@ -261,7 +240,7 @@ export default async function handler(request: Request) {
 
     if (!basisResponse.ok) {
       const details = await basisResponse.text()
-      return json(basisResponse.status, {
+      return json(502, {
         error: 'KVK-profiel ophalen mislukt.',
         details: details.slice(0, 800),
       })
@@ -325,7 +304,7 @@ export default async function handler(request: Request) {
     if (/^\d{12}$/.test(vestigingsNumber)) {
       try {
         const vestResponse = await fetchWithTimeout(
-          `${getBaseUrl()}/v1/vestigingsprofielen/${vestigingsNumber}`,
+          `${getKvkBaseUrl()}/v1/vestigingsprofielen/${vestigingsNumber}`,
           apiKey,
         )
         if (vestResponse.ok) {
@@ -364,7 +343,7 @@ export default async function handler(request: Request) {
     let establishments: KvkEstablishment[] = []
     try {
       const vestigingenResponse = await fetchWithTimeout(
-        `${getBaseUrl()}/v1/basisprofielen/${kvkNumber}/vestigingen`,
+        `${getKvkBaseUrl()}/v1/basisprofielen/${kvkNumber}/vestigingen`,
         apiKey,
       )
       if (vestigingenResponse.ok) {

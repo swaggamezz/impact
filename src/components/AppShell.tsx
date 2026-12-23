@@ -4,7 +4,7 @@ import { StepWizard } from './StepWizard'
 
 export const AppShell = ({ children }: { children: ReactNode }) => {
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top,_var(--impact-ice),_#ffffff_60%)] text-[var(--impact-ink)]">
+    <div className="min-h-screen overflow-x-clip bg-[radial-gradient(circle_at_top,_var(--impact-ice),_#ffffff_60%)] text-[var(--impact-ink)]">
       <header className="border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6">
           <div className="flex flex-wrap items-center justify-between gap-3">

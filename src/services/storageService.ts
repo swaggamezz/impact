@@ -362,10 +362,18 @@ export const saveConnection = async (connection: ConnectionDraft) => {
   }
 }
 
+/** Voegt aansluitingen toe of werkt ze bij. Laat de rest van het overzicht staan. */
 export const saveConnections = async (connections: ConnectionDraft[]) => {
   const normalized = migrateConnections(connections)
+  const saveToLocalStorage = () => {
+    const ids = new Set(normalized.map((item) => item.id))
+    writeLocalStorage([
+      ...readLocalStorage().filter((item) => !ids.has(item.id)),
+      ...normalized,
+    ])
+  }
   if (!canUseIndexedDb()) {
-    writeLocalStorage(normalized)
+    saveToLocalStorage()
     return
   }
 
@@ -379,29 +387,7 @@ export const saveConnections = async (connections: ConnectionDraft[]) => {
       return undefined
     })
   } catch {
-    writeLocalStorage(normalized)
-  }
-}
-
-export const setConnections = async (connections: ConnectionDraft[]) => {
-  const normalized = migrateConnections(connections)
-  if (!canUseIndexedDb()) {
-    writeLocalStorage(normalized)
-    return
-  }
-
-  try {
-    await withStore('readwrite', async (store) => {
-      await requestToPromise(store.clear())
-      await Promise.all(
-        normalized.map((connection) =>
-          requestToPromise(store.put(connection)),
-        ),
-      )
-      return undefined
-    })
-  } catch {
-    writeLocalStorage(normalized)
+    saveToLocalStorage()
   }
 }
 

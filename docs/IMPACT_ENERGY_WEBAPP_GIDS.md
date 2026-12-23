@@ -21,8 +21,8 @@ Deze app is gemaakt voor niet-technische gebruikers:
 ## 2. Wat de app wel en niet doet
 
 Wat de app wel doet:
-- OCR op foto en PDF
-- Excel import met kolomherkenning
+- foto's, scans, PDF's en Word-documenten lezen met AI
+- Excel/CSV-import met kolomherkenning (alle tabbladen)
 - validatie van verplichte velden
 - lokale opslag in browser (IndexedDB, met localStorage fallback)
 - export naar Excel, CSV en PDF
@@ -47,8 +47,10 @@ Frontend:
 - React Router
 
 Documentverwerking:
-- `tesseract.js` (OCR)
-- `pdfjs-dist` (PDF pagina's renderen)
+- Claude API via `api/extract.ts` (documenten lezen)
+- `pdfjs-dist` en `pdf-lib` (PDF controleren en opknippen)
+- `heic-to` (iPhone-foto's), `mammoth` (Word)
+- `tesseract.js` (alleen in de modus `localOCR`)
 - `xlsx` (Excel lezen/schrijven)
 - `jspdf` (PDF export)
 
@@ -81,7 +83,10 @@ Belangrijkste bestanden:
 - `src/models/connection.ts`
 - `src/services/ocrService.ts`
 - `src/services/extractorService.ts`
-- `src/services/extractionProviderService.ts`
+- `src/services/documentProcessor.ts`
+- `src/services/aiExtraction.ts`
+- `src/services/pdfService.ts`
+- `src/services/spreadsheetService.ts`
 - `src/services/storageService.ts`
 - `src/services/exportService.ts`
 - `src/utils/validation.ts`
@@ -107,12 +112,9 @@ Uploadpagina bevat 1 grote knop:
 De gebruiker mag tegelijk kiezen:
 - foto (`jpg`, `png`, `heic`)
 - PDF
-- Excel (`xlsx`, `xls`)
+- Excel (`xlsx`, `xls`), CSV en Word (`docx`)
 
-De app sorteert automatisch:
-- Foto -> OCR image flow
-- PDF -> OCR pdf flow
-- Excel -> import flow
+De app herkent het type automatisch.
 
 Na selectie ziet gebruiker simpele telling:
 - X foto's
@@ -123,14 +125,10 @@ Daarna:
 - knop `Start verwerking`
 
 ### 5.3 Detectie (`/ocr-preview`)
-Per bestand is progress zichtbaar in gewone taal:
-- Bezig met lezen
-- Bezig met OCR
-- Bezig met extractie
-- Klaar
-
-Foutmeldingen zijn gebruiker-vriendelijk:
-- "Dit bestand kunnen we niet lezen: ... Probeer een scherpere foto of scan."
+Per bestand is de voortgang zichtbaar. Er lopen maximaal 3 bestanden tegelijk.
+- gelukte bestanden verdwijnen uit de lijst, hun aansluitingen staan klaar bij Controle
+- mislukte bestanden blijven staan met de reden en een knop `Opnieuw proberen`
+- stoppen kan altijd; wat al klaar is blijft bewaard
 
 ### 5.4 Controle (`/controle`)
 Gedetecteerde aansluitingen kunnen per stuk aangepast/verwijderd worden.
@@ -212,7 +210,7 @@ Keuzelijsten:
 Validatie staat in `src/utils/validation.ts`.
 
 Regels:
-- EAN moet exact 18 cijfers zijn (spaties worden genegeerd)
+- EAN moet exact 18 cijfers zijn; klopt het controlecijfer niet, dan volgt een waarschuwing
 - Postcode NL/BE geldig:
 - NL: `1234 AB` (met of zonder spatie)
 - BE: `1234`
@@ -227,6 +225,7 @@ Waarschuwingen (niet blokkeren):
 - product `Onbekend`
 - marktsegment `Onbekend`
 - adres twijfel (`addressWarning`)
+- velden die de AI niet zeker wist of die niet in de tekst van de PDF staan (`uncertainFields`)
 
 Confidence-indicator per veld:
 - `laag`
@@ -240,145 +239,52 @@ Deze wordt bepaald op basis van:
 
 ---
 
-## 8. OCR en extractie
+## 8. Documenten lezen
 
-### 8.1 Lokale OCR
+### 8.1 PDF, foto en scan
+1. De app controleert het bestand. Een PDF met wachtwoord of een kapot bestand geeft een duidelijke melding.
+2. PDF's groter dan 4 MB worden per pagina opgeknipt, omdat Vercel maximaal 4,5 MB per verzoek toelaat. De originele pagina's blijven intact. Alleen als dat niet kan, wordt een pagina een scherpe afbeelding.
+3. De AI leest de originele PDF (tekst en beeld samen) en maakt eerst een lijst van alle aansluitingen.
+4. De gegevens worden opgehaald in groepen van 8. Zo wordt een document met veel aansluitingen niet afgekapt.
+5. PDF's langer dan 80 pagina's gaan in delen; dezelfde EAN's worden daarna samengevoegd.
 
-`src/services/ocrService.ts`:
-- tesseract worker met `nld+eng`
-- image preprocessing:
-- EXIF-orientatie (waar mogelijk)
-- grayscale
-- contrastverhoging
-- resize naar max dimensie
+### 8.2 Controle op leesfouten
+- het controlecijfer van elke EAN
+- EAN, KvK, IBAN, postcode en meternummer worden vergeleken met de tekst in de PDF (niet mogelijk bij scans en foto's)
+- EAN's die in de tekst staan maar ontbreken, worden opnieuw opgevraagd
+- een EAN die niet klopt, wordt opnieuw gelezen
+- wat dan nog twijfelachtig is, wordt gemarkeerd als onzeker
 
-### 8.2 PDF-regel: altijd 1 aansluiting
+De app maakt nooit zelf een aansluiting van een los nummer.
 
-PDF-flow:
-- alle pagina's OCR
-- tekst samenvoegen
-- 1 extractie-resultaat per PDF
+### 8.3 Excel en CSV
+De rijen worden met gewone code overgenomen. De AI helpt alleen met het koppelen van onbekende kolomnamen en krijgt daarvoor de koppen en 5 voorbeeldrijen.
+Let op: Excel bewaart maar 15 cijfers van een getal. Een EAN-kolom moet dus als tekst zijn opgemaakt. Anders zijn de laatste cijfers kwijt en geeft de app een waarschuwing.
 
----
+### 8.4 Dubbele EAN's
+Dezelfde EAN in meerdere bestanden wordt een aansluiting. Lege velden worden aangevuld; verschillen komen in de notities.
 
-## 9. KVK lookup (Afsluiter)
-
-De app kan KvK-gegevens ophalen om Afsluiter-velden automatisch aan te vullen.
-
-Wat wordt ingevuld:
-- KvK-nummer
-- Tenaamstelling
-- Rechtsvorm (optioneel)
-- Tekenbevoegde (indien beschikbaar)
-- Factuuradres (KVK-adres)
-
-**Let op:** het leveringsadres (aansluitadres) blijft altijd onaangetast.
-
-### Benodigde environment variables (serverless)
-
-Deze waarden zet je in Vercel/Netlify (serverless), nooit in de frontend:
-
-- `KVK_ENV` = `test` (default) of `prod`
-- `KVK_API_KEY` = jouw productie key (test gebruikt automatisch de publieke test key)
-- `KVK_BASE_URL` (optioneel, override)
-
-Voorbeeld:
-```
-KVK_ENV=test
-KVK_API_KEY=kvk_live_key_here
-```
-
-In code wordt dat afgedwongen met:
-- `allowMultiple: false`
-- `splitMode: 'none'`
-
-### 8.3 Extractorregels
-
-`src/services/extractorService.ts`:
-- label/value parsing
-- alias mapping
-- fuzzy label matching (Levenshtein)
-- patroonherkenning:
-- EAN
-- postcode
-- product
-- marktsegment
-- telemetriecode
-- telemetrie type
-
-Adresselectie:
-- prioriteit op labels als:
-- `Leveringsadres`, `Aansluitadres`, `Adres aansluiting`
-- `Factuuradres`
-- regels om leverancier/adres afzender te vermijden:
-- lijnen met `Leverancier`, `Netbeheerder`, `Afzender` worden niet als leveringsadres geprefereerd
-
-Bij twijfel:
-- veld `addressWarning` wordt gezet
-- UI toont waarschuwing
-
-### 8.4 Netbeheerder
-
-In het formulier:
-- vaste lijst netbeheerders
-- optie `Anders (zelf invullen)`
-- dan verschijnt direct tekstveld
-- waarde wordt opgeslagen
+### 8.5 Endpoints
+- `GET /api/session`: toegang en configuratie
+- `POST /api/files`, `DELETE /api/files`: tijdelijk bestand bij de AI-dienst (wordt na afloop verwijderd, verloopt anders na 2 uur)
+- `POST /api/extract`: leest een document; antwoordt met NDJSON
+- `GET /api/kvk/search`, `GET /api/kvk/profile`
 
 ---
 
-## 9. AI extract provider (optionele backend-route)
+## 9. Serverinstellingen
 
-Standaard werkt app volledig client-side (`localOCR`).
+| Variabele | Verplicht | Uitleg |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | ja | sleutel voor het lezen van documenten |
+| `APP_ACCESS_CODE` | ja | code die gebruikers invullen; zonder code weigert de API alles |
+| `ANTHROPIC_MODEL` | nee | ander model |
+| `KVK_ENV` | nee | `test` (standaard) of `prod` |
+| `KVK_API_KEY` | bij `prod` | sleutel van developers.kvk.nl |
 
-Optioneel kan je AI-route aanzetten:
-- `VITE_EXTRACT_PROVIDER=aiExtract`
-- `VITE_AI_EXTRACT_ENDPOINT=/api/extract` (of absolute URL naar je serverless endpoint)
-- serverless env var: `OPENAI_API_KEY`
-- optioneel serverless env var: `OPENAI_MODEL` (standaard `gpt-4.1-mini`)
+Zet deze nooit in een variabele die met `VITE_` begint: die is zichtbaar in de browser.
 
-Serverless endpoint:
-- `api/extract.ts`
-- bevat rate limiting + payload limieten
-- gebruikt OpenAI Responses API
-- forceert PDF naar exact 1 aansluiting
-- verwijdert `supplier = Impact Energy` als AI dit ten onrechte invult
-
-Provider-architectuur staat in:
-- `src/services/extractionProviderService.ts`
-
-Ondersteunde payload types richting endpoint:
-- `inputType: "image"` met `imageDataUrl`
-- `inputType: "pdf_pages"` met `pages[]` (data URLs)
-- `inputType: "text"` met ruwe tekst
-
-Verwachte endpoint response:
-- `connection` of `connections`
-- optioneel `warning`
-
-Voorbeeld response:
-
-```json
-{
-  "connections": [
-    {
-      "eanCode": "123456789012345678",
-      "product": "Elektra",
-      "tenaamstelling": "Voorbeeld BV"
-    }
-  ],
-  "warning": "Lage OCR-kwaliteit op pagina 3"
-}
-```
-
-Fallback gedrag:
-- als AI-endpoint faalt of ontbreekt, valt app automatisch terug op lokale OCR/extractie
-
-Privacy-aanpak voor serverless endpoint:
-- verwerk request in-memory
-- log geen documentinhoud
-- sla bestanden niet permanent op
-- verwijder tijdelijke data direct na extractie
+De KvK-gegevens vullen alleen lege velden aan. In testmodus kent de KvK alleen verzonnen bedrijven en wordt er niets automatisch aangevuld.
 
 ---
 
@@ -475,8 +381,7 @@ Voor InfinityFree:
 
 Voor AI extractie:
 - je hebt serverless functies nodig (bijv. Vercel/Netlify)
-- zet `OPENAI_API_KEY` op de server (niet in frontend)
-- endpoint `api/extract.ts` moet bereikbaar zijn op `/api/extract`
+- zet de variabelen uit hoofdstuk 9 op de server
 
 ---
 
@@ -495,17 +400,15 @@ Voor volledige PWA ("Add to Home Screen" + offline caching):
 ## 16. Bekende beperkingen en verbeterpunten
 
 Huidige beperkingen:
-- OCR op slechte foto's blijft gevoelig
-- geen echte document-layout-analyse
+- slechte foto's blijven gevoelig; controleer altijd
+- één toegangscode voor iedereen
 - geen centrale gebruikersaccounts
 - geen backend audittrail
 
 Aanbevolen volgende stappen:
 - PWA afronden
 - centrale backend met auth en tenant-isolatie
-- betere OCR preprocessing (deskew/denoise)
-- geavanceerde AI-veldconfidence per attribuut
-- import templates per leverancier/netbeheerder
+- een vaste testset met echte documenten om de kwaliteit te meten
 
 ---
 
@@ -518,5 +421,4 @@ De intake-app is nu bruikbaar als productiegerichte webapp voor eenvoudige, snel
 - duidelijke validatie
 - exportmogelijkheden
 
-De app draait standaard volledig client-side.
-Voor hogere extractiekwaliteit is een optionele serverless AI-route voorbereid zonder harde afhankelijkheid.
+Documenten lezen loopt via een serverless AI-route. Opslag blijft lokaal in de browser.

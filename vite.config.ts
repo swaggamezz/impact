@@ -1,16 +1,23 @@
 import { defineConfig, loadEnv, type PluginOption } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { cpSync, createReadStream, existsSync } from 'node:fs'
+import { join, normalize } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import extractHandler from './api/extract'
+import filesHandler from './api/files'
+import sessionHandler from './api/session'
 import kvkSearchHandler from './api/kvk/search'
 import kvkProfileHandler from './api/kvk/profile'
 
 const createDevApiPlugin = (
   route: string,
-  handler: (request: Request) => Promise<Response>,
+  handler: (request: Request) => Promise<Response> | Response,
 ): PluginOption => ({
   name: `dev-api-${route}`,
   configureServer(server) {
+    // Lokaal mag de API zonder toegangscode werken; op de server nooit.
+    process.env.IMPACT_DEV = '1'
     server.middlewares.use(route, async (req: IncomingMessage, res: ServerResponse) => {
       const method = req.method ?? 'GET'
       const headers = new Headers()
@@ -56,8 +63,10 @@ const createDevApiPlugin = (
         response.headers.forEach((value, key) => {
           res.setHeader(key, value)
         })
-        const responseBuffer = Buffer.from(await response.arrayBuffer())
-        res.end(responseBuffer)
+        if (response.body) {
+          for await (const chunk of response.body) res.write(chunk)
+        }
+        res.end()
       } catch (error) {
         res.statusCode = 500
         res.setHeader('Content-Type', 'application/json; charset=utf-8')
@@ -71,6 +80,38 @@ const createDevApiPlugin = (
   },
 })
 
+/** Zet de hulpbestanden van pdf.js (scan-decoders, lettertypes) op /pdfjs/. */
+const pdfjsAssets = (): PluginOption => {
+  const root = fileURLToPath(new URL('./node_modules/pdfjs-dist', import.meta.url))
+  const folders = ['wasm', 'cmaps', 'standard_fonts']
+  let outDir = 'dist'
+  let isBuild = false
+  return {
+    name: 'pdfjs-assets',
+    configResolved(config) {
+      outDir = join(config.root, config.build.outDir)
+      isBuild = config.command === 'build'
+    },
+    configureServer(server) {
+      server.middlewares.use('/pdfjs', (req, res, next) => {
+        const path = normalize((req.url ?? '').split('?')[0]).replace(/^[/\\]+/, '')
+        const file = join(root, path)
+        const allowed = folders.some((folder) => path.startsWith(`${folder}/`))
+        if (!allowed || !existsSync(file)) return next()
+        if (file.endsWith('.wasm')) res.setHeader('Content-Type', 'application/wasm')
+        createReadStream(file).pipe(res)
+      })
+    },
+    closeBundle() {
+      // Vitest roept dit ook aan, zonder dat er iets gebouwd wordt.
+      if (!isBuild) return
+      for (const folder of folders) {
+        cpSync(join(root, folder), join(outDir, 'pdfjs', folder), { recursive: true })
+      }
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -79,7 +120,10 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       react(),
+      pdfjsAssets(),
       createDevApiPlugin('/api/extract', extractHandler),
+      createDevApiPlugin('/api/files', filesHandler),
+      createDevApiPlugin('/api/session', sessionHandler),
       createDevApiPlugin('/api/kvk/search', kvkSearchHandler),
       createDevApiPlugin('/api/kvk/profile', kvkProfileHandler),
     ],

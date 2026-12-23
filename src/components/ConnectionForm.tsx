@@ -44,7 +44,16 @@ const GRID_OPERATORS = [
   'Overig',
 ] as const
 const GRID_OPERATOR_OTHER_VALUE = '__other__'
-type LookupStatus = 'idle' | 'loading' | 'success' | 'notfound' | 'error'
+type LookupStatus = 'idle' | 'loading' | 'success' | 'mismatch' | 'notfound' | 'error'
+
+const sameName = (a: string, b: string) => {
+  const normalize = (value: string) =>
+    value
+      .normalize('NFD')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+  return normalize(a) === normalize(b)
+}
 
 const COMPANY_ACTIVE_LABELS: Record<string, string> = {
   active: 'Actief',
@@ -63,7 +72,9 @@ export const ConnectionForm = ({
   showErrors,
   onChange,
 }: ConnectionFormProps) => {
-  const [lookupStatus, setLookupStatus] = useState<LookupStatus>('idle')
+  const [lookupResult, setLookupStatus] = useState<LookupStatus>('idle')
+  const onChangeRef = useRef(onChange)
+  const [lookupAddressText, setLookupAddressText] = useState('')
   const [gridOperatorCustomDraft, setGridOperatorCustomDraft] = useState('')
   const latestValuesRef = useRef(value)
   const lookupTimerRef = useRef<number | undefined>(undefined)
@@ -92,18 +103,18 @@ export const ConnectionForm = ({
 
   useEffect(() => {
     latestValuesRef.current = value
-  }, [value])
+    onChangeRef.current = onChange
+  }, [value, onChange])
+
+  const lookupPostcode = normalizePostcode(value.deliveryPostcode?.trim() ?? '')
+  const lookupHouseNumber = extractHouseNumber(value.deliveryHouseNumber?.trim() ?? '')
+  const canLookup = isValidNlPostcode(lookupPostcode) && Boolean(lookupHouseNumber)
+  const lookupStatus = canLookup ? lookupResult : 'idle'
 
   useEffect(() => {
-    const rawPostcode = value.deliveryPostcode?.trim() ?? ''
-    const rawHouseNumber = value.deliveryHouseNumber?.trim() ?? ''
-    const normalizedPostcode = normalizePostcode(rawPostcode)
-    const numericHouseNumber = extractHouseNumber(rawHouseNumber)
-
-    if (!isValidNlPostcode(normalizedPostcode) || !numericHouseNumber) {
-      setLookupStatus('idle')
-      return
-    }
+    if (!canLookup) return
+    const normalizedPostcode = lookupPostcode
+    const numericHouseNumber = lookupHouseNumber
 
     if (lookupTimerRef.current) {
       window.clearTimeout(lookupTimerRef.current)
@@ -140,13 +151,18 @@ export const ConnectionForm = ({
         }
 
         if (!latest.deliveryStreet || latest.deliveryStreet.trim() === '') {
-          onChange('deliveryStreet', result.street)
+          onChangeRef.current('deliveryStreet', result.street)
         }
         if (!latest.deliveryCity || latest.deliveryCity.trim() === '') {
-          onChange('deliveryCity', result.city)
+          onChangeRef.current('deliveryCity', result.city)
         }
 
-        setLookupStatus('success')
+        const street = latest.deliveryStreet?.trim()
+        const city = latest.deliveryCity?.trim()
+        const matches =
+          (!street || sameName(street, result.street)) && (!city || sameName(city, result.city))
+        setLookupAddressText(`${result.street}, ${result.city}`)
+        setLookupStatus(matches ? 'success' : 'mismatch')
       } catch (error) {
         if ((error as DOMException).name === 'AbortError') return
         setLookupStatus('error')
@@ -159,7 +175,7 @@ export const ConnectionForm = ({
       }
       abortRef.current?.abort()
     }
-  }, [value.deliveryPostcode, value.deliveryHouseNumber, onChange])
+  }, [canLookup, lookupPostcode, lookupHouseNumber])
 
   const normalizedGridOperator = (value.gridOperator ?? '').trim()
   const isStandardGridOperator = GRID_OPERATORS.includes(
@@ -180,12 +196,6 @@ export const ConnectionForm = ({
   const customGridOperator = hasCustomGridOperator
     ? normalizedGridOperator
     : gridOperatorCustomDraft
-
-  useEffect(() => {
-    if (hasCustomGridOperator) {
-      setGridOperatorCustomDraft(normalizedGridOperator)
-    }
-  }, [hasCustomGridOperator, normalizedGridOperator])
 
   const handleGridOperatorSelect = (
     event: ChangeEvent<HTMLSelectElement>,
@@ -217,7 +227,9 @@ export const ConnectionForm = ({
       ? 'Adres ophalen op basis van postcode en huisnummer...'
       : lookupStatus === 'success'
         ? 'Adres gevonden en aangevuld waar mogelijk.'
-        : lookupStatus === 'notfound'
+        : lookupStatus === 'mismatch'
+          ? `Bij deze postcode en dit huisnummer hoort: ${lookupAddressText}. Controleer het adres.`
+          : lookupStatus === 'notfound'
           ? 'Geen adres gevonden. Controleer postcode en huisnummer.'
           : lookupStatus === 'error'
             ? 'Adres ophalen mislukt. Vul het adres handmatig in.'
@@ -226,7 +238,7 @@ export const ConnectionForm = ({
   const lookupTone =
     lookupStatus === 'success'
       ? 'text-emerald-600'
-      : lookupStatus === 'notfound' || lookupStatus === 'error'
+      : lookupStatus === 'mismatch' || lookupStatus === 'notfound' || lookupStatus === 'error'
         ? 'text-amber-700'
         : 'text-slate-500'
 

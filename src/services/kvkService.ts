@@ -1,3 +1,4 @@
+import { accessHeaders } from './apiClient'
 import type { KvkProfile, KvkSearchItem } from '../types/kvk'
 
 const getSearchUrl = (query: string, limit = 10) => {
@@ -22,7 +23,10 @@ export const searchKvk = async (
 ): Promise<KvkSearchItem[]> => {
   const trimmed = query.trim()
   if (!trimmed) return []
-  const response = await fetch(getSearchUrl(trimmed), { signal })
+  const response = await fetch(getSearchUrl(trimmed), {
+    headers: accessHeaders(),
+    signal,
+  })
   if (response.status === 404) {
     return []
   }
@@ -39,6 +43,7 @@ export const getKvkProfile = async (
   vestigingsNumber?: string,
 ): Promise<KvkProfile> => {
   const response = await fetch(getProfileUrl(kvkNumber, vestigingsNumber), {
+    headers: accessHeaders(),
     signal,
   })
   if (response.status === 404) {

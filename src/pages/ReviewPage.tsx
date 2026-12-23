@@ -2,12 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ConnectionForm } from '../components/ConnectionForm'
 import { useReview } from '../contexts/reviewContext'
-import { buildKvkPatch, applyKvkPatch } from '../services/kvkMapping'
-import { getKvkProfile } from '../services/kvkService'
-import { getAllConnections, setConnections } from '../services/storageService'
-import { isValidKvk, validateConnection } from '../utils/validation'
 import type { ConnectionDraft } from '../models/connection'
-import type { KvkProfile, KvkSignatory } from '../types/kvk'
+import { getSession } from '../services/apiClient'
+import { buildKvkPatch, fillFromKvk } from '../services/kvkMapping'
+import { getKvkProfile } from '../services/kvkService'
+import { getAllConnections, saveConnections } from '../services/storageService'
+import type { KvkProfile } from '../types/kvk'
+import { applyFieldChange } from '../utils/editConnection'
+import { mergeByEan, mergeConnection } from '../utils/mergeConnections'
+import { isValidKvk, validateConnection } from '../utils/validation'
+
+type KvkLookup = { status: 'loading' | 'applied' | 'error'; profile?: KvkProfile }
+
+const kvkKey = (value?: string) => (value ?? '').replace(/\s+/g, '')
+const eanKey = (value?: string) => (value ?? '').replace(/\D/g, '')
+
+const kvkPatchFor = (profile: KvkProfile) =>
+  buildKvkPatch(profile, profile.signatories.length === 1 ? profile.signatories[0] : undefined)
 
 export const ReviewPage = () => {
   const {
@@ -17,121 +28,59 @@ export const ReviewPage = () => {
     clearPending,
   } = useReview()
   const navigate = useNavigate()
-  const [selectedId, setSelectedId] = useState<string | null>(
-    pendingConnections[0]?.id ?? null,
-  )
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [kvkSuggestions, setKvkSuggestions] = useState<
-    Record<
-      string,
-      {
-        status: 'loading' | 'applied' | 'error'
-        kvkNumber: string
-        profile?: KvkProfile
-        error?: string
-      }
-    >
-  >({})
-  const kvkSuggestionsRef = useRef(kvkSuggestions)
+  const [saveError, setSaveError] = useState('')
+  const [kvkTestMode, setKvkTestMode] = useState<boolean | null>(null)
+  const [kvkLookups, setKvkLookups] = useState<Record<string, KvkLookup>>({})
+  const requestedKvk = useRef(new Set<string>())
+  const unmountRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
-    kvkSuggestionsRef.current = kvkSuggestions
-  }, [kvkSuggestions])
-
-  useEffect(() => {
-    if (!selectedId && pendingConnections.length > 0) {
-      setSelectedId(pendingConnections[0].id)
+    const controller = new AbortController()
+    const requested = requestedKvk.current
+    unmountRef.current = controller
+    void getSession().then((session) => {
+      if (!controller.signal.aborted) setKvkTestMode(session?.kvkTestMode ?? false)
+    })
+    return () => {
+      controller.abort()
+      requested.clear()
     }
-  }, [pendingConnections, selectedId])
+  }, [])
 
+  // Eén opzoeking per KvK-nummer. Wijzigingen in het formulier breken niets af.
+  // In testmodus kent de KvK alleen verzonnen bedrijven, dus dan zoeken we niet.
   useEffect(() => {
-    let active = true
-    const controllers: AbortController[] = []
-
-    const validConnections = pendingConnections.filter((connection) =>
-      isValidKvk(connection.kvkNumber),
+    const signal = unmountRef.current?.signal
+    if (kvkTestMode !== false || !signal) return
+    const numbers = [...new Set(pendingConnections.map((item) => kvkKey(item.kvkNumber)))].filter(
+      (number) => isValidKvk(number) && !requestedKvk.current.has(number),
     )
-
-    setKvkSuggestions((prev) => {
-      const next: typeof prev = {}
-      let changed = false
-      for (const connection of validConnections) {
-        const existing = prev[connection.id]
-        if (existing && existing.kvkNumber === connection.kvkNumber) {
-          next[connection.id] = existing
-        } else {
-          changed = true
+    for (const number of numbers) requestedKvk.current.add(number)
+    const run = async () => {
+      for (const number of numbers) {
+        if (signal.aborted) return
+        setKvkLookups((prev) => ({ ...prev, [number]: { status: 'loading' } }))
+        try {
+          const profile = await getKvkProfile(number, signal)
+          if (signal.aborted) return
+          const patch = kvkPatchFor(profile)
+          setPendingConnections((prev) =>
+            prev.map((item) => (kvkKey(item.kvkNumber) === number ? fillFromKvk(item, patch) : item)),
+          )
+          setKvkLookups((prev) => ({ ...prev, [number]: { status: 'applied', profile } }))
+        } catch {
+          if (signal.aborted) return
+          setKvkLookups((prev) => ({ ...prev, [number]: { status: 'error' } }))
         }
       }
-      if (Object.keys(prev).length !== Object.keys(next).length) {
-        changed = true
-      }
-      return changed ? next : prev
-    })
-
-    for (const connection of validConnections) {
-      const existing = kvkSuggestionsRef.current[connection.id]
-      if (
-        existing &&
-        existing.kvkNumber === connection.kvkNumber &&
-        (existing.status === 'loading' ||
-          existing.status === 'applied' ||
-          existing.status === 'error')
-      ) {
-        continue
-      }
-      const controller = new AbortController()
-      controllers.push(controller)
-      setKvkSuggestions((prev) => ({
-        ...prev,
-        [connection.id]: {
-          status: 'loading',
-          kvkNumber: connection.kvkNumber ?? '',
-        },
-      }))
-
-      getKvkProfile(connection.kvkNumber ?? '', controller.signal)
-        .then((profile) => {
-          if (!active) return
-          const autoSignatory =
-            profile.signatories.length === 1 ? profile.signatories[0] : undefined
-          const patch = buildKvkPatch(profile, autoSignatory as KvkSignatory | undefined)
-          setPendingConnections((prev) =>
-            prev.map((entry) =>
-              entry.id === connection.id ? applyKvkPatch(entry, patch) : entry,
-            ),
-          )
-          setKvkSuggestions((prev) => ({
-            ...prev,
-            [connection.id]: {
-              status: 'applied',
-              kvkNumber: connection.kvkNumber ?? '',
-              profile,
-            },
-          }))
-        })
-        .catch(() => {
-          if (!active) return
-          setKvkSuggestions((prev) => ({
-            ...prev,
-            [connection.id]: {
-              status: 'error',
-              kvkNumber: connection.kvkNumber ?? '',
-              error: 'KVK lookup mislukt.',
-            },
-          }))
-        })
     }
+    void run()
+  }, [pendingConnections, kvkTestMode, setPendingConnections])
 
-    return () => {
-      active = false
-      controllers.forEach((controller) => controller.abort())
-    }
-  }, [pendingConnections])
-
-  const selectedConnection = pendingConnections.find(
-    (connection) => connection.id === selectedId,
-  )
+  const selectedConnection =
+    pendingConnections.find((connection) => connection.id === selectedId) ?? pendingConnections[0]
 
   const incompleteCount = useMemo(
     () =>
@@ -141,56 +90,35 @@ export const ReviewPage = () => {
     [pendingConnections],
   )
 
-  const kvkAppliedItems = useMemo(
-    () =>
-      pendingConnections
-        .map((connection) => ({
-          connection,
-          suggestion: kvkSuggestions[connection.id],
-        }))
-        .filter(
-          (item) =>
-            item.suggestion?.status === 'applied' && item.suggestion.profile,
-        ),
-    [pendingConnections, kvkSuggestions],
-  )
+  const usedKvkNumbers = [...new Set(pendingConnections.map((item) => kvkKey(item.kvkNumber)))]
+  const kvkApplied = usedKvkNumbers.filter((number) => kvkLookups[number]?.status === 'applied')
+  const kvkFailed = usedKvkNumbers.filter((number) => kvkLookups[number]?.status === 'error')
 
-  const kvkErrorItems = useMemo(
-    () =>
-      pendingConnections
-        .map((connection) => ({
-          connection,
-          suggestion: kvkSuggestions[connection.id],
-        }))
-        .filter((item) => item.suggestion?.status === 'error'),
-    [pendingConnections, kvkSuggestions],
-  )
-
-  const handleChange = (
-    id: string,
-    field: keyof ConnectionDraft,
-    value: string | boolean,
-  ) => {
+  const handleChange = (id: string, field: keyof ConnectionDraft, value: string | boolean) => {
+    // Een KvK-nummer dat al is opgezocht, vullen we meteen aan.
+    const profile =
+      field === 'kvkNumber' && typeof value === 'string'
+        ? kvkLookups[kvkKey(value)]?.profile
+        : undefined
     setPendingConnections((prev) =>
-      prev.map((connection) =>
-        connection.id === id
-          ? {
-              ...connection,
-              [field]:
-                typeof value === 'string' && field.toLowerCase().includes('postcode')
-                  ? value.toUpperCase()
-                  : value,
-            }
-          : connection,
-      ),
+      prev.map((connection) => {
+        if (connection.id !== id) return connection
+        const next = applyFieldChange(connection, field, value)
+        return profile ? fillFromKvk(next, kvkPatchFor(profile)) : next
+      }),
     )
   }
 
   const handleRemove = (id: string) => {
+    const index = pendingConnections.findIndex((connection) => connection.id === id)
     const next = pendingConnections.filter((connection) => connection.id !== id)
     setPendingConnections(next)
-    if (selectedId === id) {
-      setSelectedId(next[0]?.id ?? null)
+    setSelectedId(next[Math.min(index, next.length - 1)]?.id ?? null)
+  }
+
+  const handleClear = () => {
+    if (window.confirm('Alle gevonden aansluitingen verwijderen? Dit kun je niet terugdraaien.')) {
+      clearPending()
     }
   }
 
@@ -202,16 +130,43 @@ export const ReviewPage = () => {
           incompleteCount === 1 ? '' : 'en'
         } ${incompleteCount === 1 ? 'is' : 'zijn'} nog incompleet. Toch opslaan in overzicht?`,
       )
-      if (!proceed) {
-        return
-      }
+      if (!proceed) return
     }
     setSaving(true)
-    const existing = await getAllConnections()
-    await setConnections([...existing, ...pendingConnections])
-    clearPending()
-    setSaving(false)
-    navigate('/connections')
+    setSaveError('')
+    try {
+      const existingByEan = new Map(
+        (await getAllConnections())
+          .filter((item) => eanKey(item.eanCode).length === 18)
+          .map((item) => [eanKey(item.eanCode), item]),
+      )
+      const reviewed = mergeByEan(pendingConnections).connections
+      const known = reviewed.filter((item) => existingByEan.has(eanKey(item.eanCode)))
+      if (
+        known.length > 0 &&
+        !window.confirm(
+          `${known.length} EAN-code${known.length === 1 ? ' staat' : 's staan'} al in het overzicht. Die aansluiting${
+            known.length === 1 ? '' : 'en'
+          } bijwerken met deze gegevens?`,
+        )
+      ) {
+        return
+      }
+      await saveConnections(
+        reviewed.map((item) => {
+          const existing = existingByEan.get(eanKey(item.eanCode))
+          return existing
+            ? { ...mergeConnection(item, existing), id: existing.id, createdAt: existing.createdAt }
+            : item
+        }),
+      )
+      clearPending()
+      navigate('/connections')
+    } catch {
+      setSaveError('Opslaan is mislukt. Je gegevens staan hier nog; probeer het opnieuw.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   if (pendingConnections.length === 0) {
@@ -265,35 +220,39 @@ export const ReviewPage = () => {
             {incompleteCount === 1 ? '' : 'en'} missen verplichte velden.
           </div>
         )}
-        {kvkAppliedItems.length > 0 && (
-          <div className="mt-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            <p className="font-semibold">
-              KvK gevonden, bedrijfsgegevens zijn aangevuld. Je kunt dit aanpassen.
-            </p>
-            <ul className="space-y-1 text-xs text-emerald-900">
-              {kvkAppliedItems.map(({ connection, suggestion }) => (
-                <li key={`kvk-${connection.id}`}>
-                  {(suggestion?.profile?.legalName ||
-                    suggestion?.profile?.tradeName ||
-                    connection.tenaamstelling ||
-                    'Bedrijf') as string}{' '}
-                  (KvK {suggestion?.kvkNumber})
-                </li>
-              ))}
+        {saveError && (
+          <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {saveError}
+          </p>
+        )}
+        {kvkApplied.length > 0 && (
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            <p className="font-semibold">Lege bedrijfsgegevens zijn aangevuld vanuit de KvK.</p>
+            <ul className="mt-1 space-y-1 text-xs">
+              {kvkApplied.map((number) => {
+                const profile = kvkLookups[number].profile
+                return (
+                  <li key={number}>
+                    {profile?.legalName || profile?.tradeName || 'Bedrijf'} (KvK {number})
+                  </li>
+                )
+              })}
             </ul>
           </div>
         )}
-        {kvkErrorItems.length > 0 && (
+        {kvkFailed.length > 0 && (
           <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            KVK lookup mislukt voor{' '}
-            {kvkErrorItems.length === 1
-              ? '1 aansluiting.'
-              : `${kvkErrorItems.length} aansluitingen.`}{' '}
-            Vul dit handmatig in.
+            Niet gevonden bij de KvK: {kvkFailed.join(', ')}. Controleer het nummer of vul de
+            bedrijfsgegevens zelf in.
           </div>
         )}
+        {kvkTestMode && (
+          <p className="mt-4 text-xs text-slate-500">
+            De KvK-koppeling staat in testmodus. Bedrijfsgegevens worden niet automatisch aangevuld.
+          </p>
+        )}
         {report?.warnings?.length ? (
-          <ul className="mt-4 space-y-2 text-sm text-slate-600">
+          <ul className="mt-4 list-disc space-y-1 rounded-xl border border-amber-200 bg-amber-50 py-3 pl-8 pr-4 text-sm text-amber-900">
             {report.warnings.map((warning, index) => (
               <li key={`warning-${index}-${warning}`}>{warning}</li>
             ))}
@@ -308,27 +267,30 @@ export const ReviewPage = () => {
         ) : null}
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-600">
-            Foto OCR: {report?.bySource.photo ?? 0}
+            Uit foto's: {report?.bySource.photo ?? 0}
           </div>
           <div className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-600">
-            PDF OCR: {report?.bySource.pdf ?? 0}
+            Uit PDF's: {report?.bySource.pdf ?? 0}
           </div>
           <div className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-600">
-            Excel import: {report?.bySource.excel ?? 0}
+            Uit Excel/Word: {report?.bySource.excel ?? 0}
           </div>
         </div>
       </section>
 
       <div className="grid gap-6 lg:grid-cols-[1fr,2fr]">
-        <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <aside className="self-start rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="px-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
             Aansluitingen
           </p>
-          <div className="mt-3 space-y-2">
+          <div className="mt-3 max-h-[70vh] space-y-2 overflow-y-auto">
             {pendingConnections.map((connection, index) => {
               const errors = validateConnection(connection)
               const errorCount = Object.keys(errors).length
-              const active = connection.id === selectedId
+              const active = connection.id === selectedConnection?.id
+              const checkCount = (connection.uncertainFields ?? []).filter(
+                (field) => connection[field as keyof ConnectionDraft],
+              ).length
               return (
                 <button
                   key={connection.id}
@@ -341,19 +303,30 @@ export const ReviewPage = () => {
                   }`}
                 >
                   <span className="font-semibold">
-                    Aansluiting {index + 1}
+                    {index + 1}. {connection.product === 'Onbekend' ? 'Aansluiting' : connection.product}
                   </span>
                   <span className={active ? 'text-white/80' : 'text-slate-500'}>
-                    {connection.tenaamstelling || connection.eanCode || 'Onbekend'}
+                    {[connection.deliveryStreet, connection.deliveryHouseNumber, connection.deliveryCity]
+                      .filter(Boolean)
+                      .join(' ') ||
+                      connection.tenaamstelling ||
+                      'Adres onbekend'}
+                  </span>
+                  <span className={`text-xs ${active ? 'text-white/80' : 'text-slate-500'}`}>
+                    {connection.eanCode || 'Geen EAN'}
                   </span>
                   {errorCount > 0 ? (
-                    <span className="text-xs font-semibold text-amber-500">
-                      {errorCount} fout
-                      {errorCount === 1 ? '' : 'en'}
+                    <span className={`text-xs font-semibold ${active ? 'text-amber-200' : 'text-amber-700'}`}>
+                      {errorCount} veld{errorCount === 1 ? '' : 'en'} invullen
                     </span>
                   ) : (
-                    <span className="text-xs font-semibold text-emerald-500">
+                    <span className={`text-xs font-semibold ${active ? 'text-emerald-200' : 'text-emerald-700'}`}>
                       Compleet
+                    </span>
+                  )}
+                  {checkCount > 0 && (
+                    <span className={`text-xs font-semibold ${active ? 'text-red-200' : 'text-red-700'}`}>
+                      {checkCount} onzeker
                     </span>
                   )}
                 </button>
@@ -362,7 +335,7 @@ export const ReviewPage = () => {
           </div>
           <button
             type="button"
-            onClick={clearPending}
+            onClick={handleClear}
             className="btn-secondary mt-4 w-full text-xs"
           >
             Verwijder alle detecties
@@ -380,6 +353,14 @@ export const ReviewPage = () => {
                   <p className="text-xs text-slate-500">
                     EAN: {selectedConnection.eanCode || 'Onbekend'}
                   </p>
+                  {selectedConnection.origin && (
+                    <p className="mt-1 text-xs text-slate-500">Bron: {selectedConnection.origin}</p>
+                  )}
+                  {selectedConnection.evidence && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Gelezen tekst: "{selectedConnection.evidence}"
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -390,6 +371,7 @@ export const ReviewPage = () => {
                 </button>
               </div>
               <ConnectionForm
+                key={selectedConnection.id}
                 value={selectedConnection}
                 errors={validateConnection(selectedConnection)}
                 showErrors

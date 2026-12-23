@@ -12,15 +12,22 @@ export const useConnections = () => {
   const [loading, setLoading] = useState(true)
 
   const refresh = useCallback(async () => {
-    setLoading(true)
     const items = await getAllConnections()
     setConnections(items)
     setLoading(false)
   }, [])
 
   useEffect(() => {
-    void refresh()
-  }, [refresh])
+    let active = true
+    void getAllConnections().then((items) => {
+      if (!active) return
+      setConnections(items)
+      setLoading(false)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const save = useCallback(
     async (connection: ConnectionDraft) => {
