@@ -237,7 +237,7 @@ async function handler(request: Request) {
       const details = await basisResponse.text()
       return json(502, {
         error: 'KVK-profiel ophalen mislukt.',
-        details: details.slice(0, 800),
+        details: `Status ${basisResponse.status} ${details.slice(0, 800)}`.trim(),
       })
     }
 

@@ -72,7 +72,7 @@ async function handler(request: Request) {
       const details = await response.text()
       return json(502, {
         error: 'KVK zoeken mislukt.',
-        details: details.slice(0, 800),
+        details: `Status ${response.status} ${details.slice(0, 800)}`.trim(),
       })
     }
 

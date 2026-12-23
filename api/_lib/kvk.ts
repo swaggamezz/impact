@@ -6,11 +6,8 @@ const PROD_BASE_URL = 'https://api.kvk.nl/api'
 export const isKvkTestMode = () =>
   (process.env.KVK_ENV ?? 'test').trim().toLowerCase() !== 'prod'
 
-export const getKvkBaseUrl = () =>
-  (
-    process.env.KVK_BASE_URL?.trim() ||
-    (isKvkTestMode() ? TEST_BASE_URL : PROD_BASE_URL)
-  ).replace(/\/+$/, '')
+// Bewust niet instelbaar: de testsleutel werkt alleen op het testadres en andersom.
+export const getKvkBaseUrl = () => (isKvkTestMode() ? TEST_BASE_URL : PROD_BASE_URL)
 
 export const getKvkApiKey = () =>
   isKvkTestMode() ? TEST_API_KEY : (process.env.KVK_API_KEY?.trim() ?? '')
