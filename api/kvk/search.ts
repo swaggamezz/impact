@@ -64,6 +64,7 @@ export default async function handler(request: Request) {
     const params = new URLSearchParams()
     if (isKvkNumber) {
       params.set('kvkNummer', query)
+      params.set('inclusiefInactieveRegistraties', 'true')
     } else {
       params.set('naam', query)
     }

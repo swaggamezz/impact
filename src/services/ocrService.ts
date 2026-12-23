@@ -59,26 +59,45 @@ const renderPdfPage = async (page: PDFPageProxy, scale = 2) => {
   return canvas
 }
 
-export const renderPdfFileToImageDataUrls = async (
-  file: File,
-  scale = 1.5,
-  quality = 0.82,
-) => {
+// Use the original text only if every page has a usable text layer.
+export const readPdfForAi = async (file: File, scale = 1.5, quality = 0.82) => {
   const buffer = await file.arrayBuffer()
   const loadingTask = getDocument({ data: buffer })
   const pdf = await loadingTask.promise
   try {
     if (pdf.numPages > 20) throw new Error('pages')
+    const sections: string[] = []
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i)
+      const content = await page.getTextContent().catch(() => null)
+      const text =
+        content?.items
+          .map((item) =>
+            'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '',
+          )
+          .join('')
+          .trim() ?? ''
+      page.cleanup()
+      if (text.replace(/\s/g, '').length < 25 || text.includes('�')) break
+      sections.push(text)
+    }
+    const text = sections.join('\n\n')
+    if (sections.length === pdf.numPages && text.length <= 250000)
+      return { inputType: 'text' as const, text }
     const pages: string[] = []
     for (let pageIndex = 1; pageIndex <= pdf.numPages; pageIndex += 1) {
       const page = await pdf.getPage(pageIndex)
       const canvas = await renderPdfPage(page, scale)
       pages.push(canvas.toDataURL('image/jpeg', quality))
       canvas.width = canvas.height = 0
-      if (pages.reduce((n, page) => n + page.length, 0) > 4200000)
+      if (
+        pages
+          .slice(Math.floor((pageIndex - 1) / 3) * 3)
+          .reduce((n, page) => n + page.length, 0) > 4200000
+      )
         throw new Error('AI-413')
     }
-    return pages
+    return { inputType: 'pdf_pages' as const, pages }
   } finally {
     await loadingTask.destroy()
   }

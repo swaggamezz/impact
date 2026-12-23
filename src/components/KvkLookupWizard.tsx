@@ -191,6 +191,7 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
                         <span className="text-slate-500">
                           KvK {item.kvkNumber || '-'}
                           {item.city ? ` - ${item.city}` : ''}
+                          {item.active === 'inactive' && ' · Niet actief'}
                         </span>
                       </button>
                     </li>
@@ -216,6 +217,7 @@ export const KvkLookupWizard = ({ onApply }: Props) => {
                     </p>
                     <p className="text-slate-500">
                       KvK {selectedProfile.kvkNumber}
+                      {selectedProfile.companyActive === 'inactive' && ' · Niet actief'}
                     </p>
                   </div>
                   <div className="space-y-1">

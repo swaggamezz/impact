@@ -1,10 +1,6 @@
 import type { ConnectionDraft, ConnectionSource } from '../models/connection'
 import { extractConnectionsFromText } from './extractorService'
-import {
-  recognizeImage,
-  recognizePdfFile,
-  renderPdfFileToImageDataUrls,
-} from './ocrService'
+import { recognizeImage, recognizePdfFile, readPdfForAi } from './ocrService'
 
 export type ExtractionProvider = 'localOCR' | 'aiExtract'
 export type ExtractionStage = 'reading' | 'ocr' | 'extracting' | 'done'
@@ -261,12 +257,45 @@ const extractPdfWithAi = async (
   onProgress?: ProgressHandler,
 ): Promise<ProviderResponse> => {
   emitProgress(onProgress, 'reading', 0.1, 'Bezig met lezen')
-  const pages = await renderPdfFileToImageDataUrls(file, 1.25, 0.8)
-  emitProgress(onProgress, 'extracting', 0.5, 'Bezig met AI-analyse')
+  let input = await readPdfForAi(file, 1.25, 0.8)
+  const batched = input.inputType === 'pdf_pages' && input.pages.length > 3
+  if (input.inputType === 'pdf_pages' && batched) {
+    // Keep progress in memory so rate-limit retries repeat just one group.
+    const sections: string[] = []
+    for (let i = 0; i < input.pages.length; i += 3) {
+      options.signal?.throwIfAborted()
+      const pages = input.pages.slice(i, i + 3)
+      emitProgress(
+        onProgress,
+        'extracting',
+        0.2 + (0.6 * i) / input.pages.length,
+        'AI leest pagina ' +
+          (i + 1) +
+          ' t/m ' +
+          (i + pages.length) +
+          ' van ' +
+          input.pages.length,
+      )
+      const part = await callAiEndpoint({
+        inputType: 'pdf_pages',
+        pages,
+        options: { ...options, pageTextOnly: true },
+      })
+      if (typeof part.pageText !== 'string' || !part.pageText.trim())
+        throw new Error('AI-502')
+      sections.push(part.pageText)
+    }
+    input = { inputType: 'text', text: sections.join('\n\n') }
+  }
+  emitProgress(
+    onProgress,
+    'extracting',
+    batched ? 0.85 : 0.5,
+    'Bezig met AI-analyse',
+  )
   const data = await callAiEndpoint({
-    inputType: 'pdf_pages',
+    ...input,
     fileName: file.name,
-    pages,
     options,
   })
   const parsed = parseAiResponse(data)
