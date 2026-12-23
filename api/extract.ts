@@ -13,10 +13,13 @@ import {
   EXTRACTION_SCHEMA,
   SYSTEM_PROMPT,
 } from './_lib/extractSchema.js'
+import { hasGroqKey, runGroq } from './_lib/groq.js'
 import { guard, json } from './_lib/http.js'
 
 const MAX_TEXT_CHARS = 1_200_000
 const MAX_PARTS = 120
+const MAX_IMAGES = 3
+const IMAGE_PATTERN = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/
 const MAX_DETAIL_ITEMS = 12
 const FIRST_BATCH = 8
 const MAX_OUTPUT_TOKENS = 48_000
@@ -26,7 +29,7 @@ type DocumentPart = { fileId: string; kind: 'pdf' | 'image'; firstPage: number; 
 type DetailItem = { eanCode: string; label: string; page: number; hint: string }
 type ExtractBody =
   | { mode: 'columns'; columns: Array<{ header: string; samples: string[] }> }
-  | { mode: 'document'; parts: DocumentPart[]; text: string; items: DetailItem[] }
+  | { mode: 'document'; parts: DocumentPart[]; images: string[]; text: string; hint: string; items: DetailItem[] }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -72,7 +75,11 @@ const parseBody = (value: unknown): ExtractBody | null => {
       lastPage: page(part.lastPage) || 1,
     })
   }
-  if (parts.length === 0 && !text.trim()) return null
+  // Losse afbeeldingen zijn alleen voor Groq; Claude krijgt bestanden via parts.
+  const images = Array.isArray(value.images) ? value.images : []
+  if (images.length > MAX_IMAGES) return null
+  if (!images.every((image) => typeof image === 'string' && IMAGE_PATTERN.test(image))) return null
+  if (parts.length === 0 && images.length === 0 && !text.trim()) return null
 
   const items = (Array.isArray(value.items) ? value.items : [])
     .slice(0, MAX_DETAIL_ITEMS)
@@ -83,7 +90,7 @@ const parseBody = (value: unknown): ExtractBody | null => {
       page: page(item.page),
       hint: line(item.hint, 200),
     }))
-  return { mode: 'document', parts, text, items }
+  return { mode: 'document', parts, images, text, hint: line(value.hint, 1000), items }
 }
 
 const buildDocumentContent = (
@@ -138,11 +145,14 @@ const buildDocumentContent = (
   return content
 }
 
+const describeColumns = (body: Extract<ExtractBody, { mode: 'columns' }>) =>
+  body.columns
+    .map((column, index) => `${index}. "${column.header}" | ${column.samples.join(' | ')}`)
+    .join('\n')
+
 const buildRequest = (body: ExtractBody) => {
   if (body.mode === 'columns') {
-    const columns = body.columns
-      .map((column, index) => `${index}. "${column.header}" | ${column.samples.join(' | ')}`)
-      .join('\n')
+    const columns = describeColumns(body)
     return {
       system: COLUMNS_PROMPT,
       schema: COLUMNS_SCHEMA,
@@ -169,6 +179,12 @@ const runExtraction = async (
   body: ExtractBody,
   signal: AbortSignal,
 ): Promise<{ data: unknown } | { failure: ApiFailure }> => {
+  if (!hasApiKey()) {
+    return runGroq(
+      body.mode === 'columns' ? { mode: 'columns', text: describeColumns(body) } : body,
+      signal,
+    )
+  }
   const { system, schema, effort, content } = buildRequest(body)
   const message = await getClient()
     .messages.stream(
@@ -211,8 +227,8 @@ const runExtraction = async (
 async function handler(request: Request) {
   const denied = guard(request, ['POST'])
   if (denied) return denied
-  if (!hasApiKey()) {
-    return json(500, { code: 'ai_config', error: 'ANTHROPIC_API_KEY ontbreekt op de server.' })
+  if (!hasApiKey() && !hasGroqKey()) {
+    return json(500, { code: 'ai_config', error: 'Er is geen AI-sleutel ingesteld op de server.' })
   }
 
   let body: ExtractBody | null = null

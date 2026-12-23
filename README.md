@@ -33,7 +33,7 @@ npm run build
 Zet op de server (bijv. Vercel, Settings > Environment Variables):
 
 ```env
-ANTHROPIC_API_KEY=...
+ANTHROPIC_API_KEY=...   # of GROQ_API_KEY=... (gratis, trager en minder betrouwbaar)
 APP_ACCESS_CODE=...
 ```
 

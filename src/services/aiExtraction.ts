@@ -40,20 +40,20 @@ export type AiOptions = {
   onProgress?: (fraction: number, message: string) => void
 }
 
-type RawRecord = Record<string, unknown>
+export type RawRecord = Record<string, unknown>
 type InventoryItem = { eanCode: string; label: string; page: number }
 type DetailItem = InventoryItem & { hint: string }
 
-const isRecord = (value: unknown): value is RawRecord =>
+export const isRecord = (value: unknown): value is RawRecord =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-const str = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+export const str = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
 const digitsOf = (value: unknown) => str(value).replace(/\D/g, '')
-const compact = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '')
-const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : [])
+export const compact = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+export const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : [])
 const pageOf = (value: unknown) =>
   typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
 
-const requestExtraction = async (payload: unknown, signal?: AbortSignal) => {
+export const requestExtraction = async (payload: unknown, signal?: AbortSignal) => {
   const data = await withRetry(
     async () =>
       readResultStream(
@@ -96,14 +96,14 @@ export const deleteParts = async (parts: UploadedPart[]) => {
   )
 }
 
-const CUSTOMER_FIELDS = [
+export const CUSTOMER_FIELDS = [
   'tenaamstelling', 'legalName', 'tradeName', 'legalForm', 'kvkNumber', 'vatNumber', 'iban',
   'authorizedSignatory', 'authorizedSignatoryRole', 'contactEmail', 'contactPhone', 'website',
   'invoiceEmail', 'invoiceStreet', 'invoiceHouseNumber', 'invoiceHouseNumberAddition',
   'invoicePostcode', 'invoiceCity', 'supplier',
 ] as const
 
-const DELIVERY_FIELDS = [
+export const DELIVERY_FIELDS = [
   'deliveryStreet', 'deliveryHouseNumber', 'deliveryHouseNumberAddition', 'deliveryPostcode',
   'deliveryCity',
 ] as const

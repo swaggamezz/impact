@@ -156,9 +156,13 @@ export const readResultStream = async (response: Response): Promise<unknown> => 
 
 export type SessionState = {
   access: 'ok' | 'invalid' | 'missing' | 'blocked' | 'not_configured'
-  aiConfigured?: boolean
+  aiProvider?: 'claude' | 'groq' | 'none'
   kvkTestMode?: boolean
 }
+
+let aiProvider: SessionState['aiProvider']
+/** Groq heeft geen bestandsopslag en kleine limieten; dan lezen we per paar pagina's. */
+export const usesPageWindows = () => aiProvider === 'groq'
 
 /** null betekent: er is geen server (statische hosting). */
 export const getSession = async (code?: string): Promise<SessionState | null> => {
@@ -166,6 +170,7 @@ export const getSession = async (code?: string): Promise<SessionState | null> =>
     const response = await fetch('/api/session', { headers: accessHeaders(code) })
     if (!response.ok) return null
     const data = (await response.json()) as Partial<SessionState>
+    aiProvider = data.aiProvider
     return typeof data.access === 'string' ? (data as SessionState) : null
   } catch {
     return null

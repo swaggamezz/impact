@@ -276,7 +276,8 @@ Dezelfde EAN in meerdere bestanden wordt een aansluiting. Lege velden worden aan
 
 | Variabele | Verplicht | Uitleg |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | ja | sleutel voor het lezen van documenten |
+| `ANTHROPIC_API_KEY` | een van beide | sleutel van Claude; gaat voor als beide er staan |
+| `GROQ_API_KEY` | een van beide | sleutel van Groq; leest per paar pagina's, trager en minder betrouwbaar |
 | `APP_ACCESS_CODE` | ja | code die gebruikers invullen; zonder code weigert de API alles |
 | `ANTHROPIC_MODEL` | nee | ander model |
 | `KVK_ENV` | nee | `test` (standaard) of `prod` |

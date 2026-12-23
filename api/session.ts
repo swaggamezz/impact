@@ -1,4 +1,5 @@
 import { hasApiKey } from './_lib/anthropic.js'
+import { hasGroqKey } from './_lib/groq.js'
 import { checkAccess, json } from './_lib/http.js'
 import { isKvkTestMode } from './_lib/kvk.js'
 
@@ -10,7 +11,7 @@ async function handler(request: Request) {
   const access = checkAccess(request)
   return json(200, {
     access,
-    aiConfigured: access === 'ok' ? hasApiKey() : undefined,
+    aiProvider: access === 'ok' ? (hasApiKey() ? 'claude' : hasGroqKey() ? 'groq' : 'none') : undefined,
     kvkTestMode: access === 'ok' ? isKvkTestMode() : undefined,
   })
 }

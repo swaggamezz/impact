@@ -13,7 +13,7 @@ export const AccessGate = ({ children }: { children: ReactNode }) => {
   const applySession = (session: SessionState | null) => {
     // Zonder server (statische hosting) is er niets om af te schermen.
     setState(!session || session.access === 'ok' ? 'open' : session.access)
-    setAiMissing(isAiEnabled() && (!session || session.aiConfigured === false))
+    setAiMissing(isAiEnabled() && (!session || session.aiProvider === 'none'))
   }
 
   useEffect(() => {
@@ -96,8 +96,8 @@ export const AccessGate = ({ children }: { children: ReactNode }) => {
     <>
       {aiMissing && (
         <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Documenten lezen met AI is nog niet ingesteld op de server (<code>ANTHROPIC_API_KEY</code>
-          ). Excel, CSV en handmatig invoeren werken wel.
+          Documenten lezen met AI is nog niet ingesteld op de server (<code>ANTHROPIC_API_KEY</code> of{' '}
+          <code>GROQ_API_KEY</code>). Excel, CSV en handmatig invoeren werken wel.
         </div>
       )}
       {children}

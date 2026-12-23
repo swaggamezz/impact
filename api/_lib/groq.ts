@@ -1,0 +1,123 @@
+import type { ApiFailure } from './anthropic.js'
+import { COLUMN_FIELDS, COLUMNS_PROMPT, PRODUCTS, SEGMENTS, SYSTEM_PROMPT, TELEMETRY_TYPES } from './extractSchema.js'
+
+const API_URL = 'https://api.groq.com/openai/v1/chat/completions'
+const TEXT_MODEL = 'openai/gpt-oss-120b'
+const VISION_MODEL = 'qwen/qwen3.8-27b'
+// Het gratis account telt vraag + maximaal antwoord samen mee per minuut (8000 tokens).
+const MAX_OUTPUT_TOKENS = 3200
+// Duurt wachten langer dan dit, dan is het de daglimiet en heeft herhalen geen zin.
+const MAX_WAIT_SECONDS = 120
+
+export const hasGroqKey = () => Boolean(process.env.GROQ_API_KEY?.trim())
+
+const RULES = SYSTEM_PROMPT.split('\nUitvoer\n')[0]
+
+// Lege velden weglaten scheelt meer dan de helft van het antwoord.
+const OUTPUT = `Uitvoer
+Geef alleen JSON: {"customer":{...},"connections":[{...}],"warning":""}. Laat elk veld dat je niet vindt helemaal weg. Alle waarden zijn tekst, behalve page (getal) en uncertainFields (lijst met veldnamen).
+- Zet ALLE aansluitingen van het aangeleverde deel in connections, elk precies één keer. Dit kan een deel van een groter document zijn; staat er alleen klantinformatie in, vul dan alleen customer.
+- customer: tenaamstelling (klantnaam), legalName, tradeName, legalForm, kvkNumber, vatNumber, iban, authorizedSignatory, authorizedSignatoryRole, contactEmail, contactPhone, website, invoiceEmail, invoiceStreet, invoiceHouseNumber, invoiceHouseNumberAddition, invoicePostcode, invoiceCity, supplier (energieleverancier).
+- connections: eanCode (18 cijfers), product (${PRODUCTS.join('|')}), deliveryStreet, deliveryHouseNumber (alleen cijfers), deliveryHouseNumberAddition, deliveryPostcode, deliveryCity, gridOperator (netbeheerder), marketSegment (${SEGMENTS.join('|')}), meterNumber, telemetryCode, telemetryType (${TELEMETRY_TYPES.join('|')}), annualUsageNormal (met eenheid), annualUsageLow, notes, page, uncertainFields. Alleen als het afwijkt van customer ook: tenaamstelling, kvkNumber, iban, supplier.`
+
+const COLUMNS_OUTPUT = `Geef alleen JSON: {"columns":[{"index":0,"field":"eanCode"}]}. Toegestane velden: ${COLUMN_FIELDS.join(', ')}, geen.`
+
+const failure = (status: number, code: string, error: string, retryable = false): { failure: ApiFailure } => ({
+  failure: { status, code, error, retryable },
+})
+const incomplete = () => failure(502, 'ai_incomplete', 'De AI gaf geen compleet antwoord.', true)
+const tooLong = () => failure(422, 'too_long', 'Dit deel van het document is te groot voor de AI.')
+
+export type GroqInput =
+  | { mode: 'columns'; text: string }
+  | { mode: 'document'; text: string; images: string[]; hint: string }
+
+export const runGroq = async (
+  input: GroqInput,
+  signal: AbortSignal,
+): Promise<{ data: unknown } | { failure: ApiFailure }> => {
+  const images = input.mode === 'document' ? input.images : []
+  const system =
+    input.mode === 'columns' ? `${COLUMNS_PROMPT}\n\n${COLUMNS_OUTPUT}` : `${RULES}\n${OUTPUT}`
+  const text =
+    input.mode === 'columns'
+      ? input.text
+      : [input.text && `<document>\n${input.text}\n</document>`, input.hint, 'Geef de JSON.']
+          .filter(Boolean)
+          .join('\n\n')
+
+  let response: Response
+  try {
+    response = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.GROQ_API_KEY?.trim()}`,
+      },
+      body: JSON.stringify({
+        model: images.length ? VISION_MODEL : TEXT_MODEL,
+        temperature: 0,
+        max_completion_tokens: MAX_OUTPUT_TOKENS,
+        reasoning_effort: images.length ? 'none' : 'low',
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: system },
+          {
+            role: 'user',
+            content: images.length
+              ? [
+                  ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
+                  { type: 'text', text },
+                ]
+              : text,
+          },
+        ],
+      }),
+      signal,
+    })
+  } catch (error) {
+    if (signal.aborted) throw error
+    return failure(503, 'ai_unavailable', 'De AI-dienst is even niet bereikbaar.', true)
+  }
+
+  if (!response.ok) {
+    const details = (await response.text()).slice(0, 400)
+    // Alleen status en code loggen: een foutdetail kan documentinhoud bevatten.
+    const code = /"code"\s*:\s*"([a-z_]+)"/.exec(details)?.[1] ?? ''
+    console.error('Groq-fout', response.status, code, response.headers.get('retry-after') ?? '')
+    if (response.status === 413) return tooLong()
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get('retry-after')) || 20
+      if (seconds > MAX_WAIT_SECONDS) {
+        return failure(429, 'daily_limit', `De gratis AI-limiet is op. Probeer het over ongeveer ${Math.ceil(seconds / 60)} minuten opnieuw.`)
+      }
+      const limited = failure(429, 'rate_limit', 'De AI-limiet is bereikt. Probeer het zo opnieuw.', true)
+      limited.failure.retryAfterSeconds = seconds + 1
+      return limited
+    }
+    if (response.status === 401 || response.status === 403) {
+      return failure(500, 'ai_config', 'De Groq-sleutel klopt niet of is ingetrokken.')
+    }
+    if (response.status === 404) return failure(500, 'ai_config', 'Dit AI-model bestaat niet meer bij Groq.')
+    if (code === 'json_validate_failed') return incomplete()
+    if (response.status === 400) return failure(422, 'bad_document', 'De AI kan dit document niet openen.')
+    return failure(503, 'ai_unavailable', 'De AI-dienst is even niet bereikbaar.', true)
+  }
+
+  const result = (await response.json()) as {
+    choices?: Array<{ finish_reason?: string; message?: { content?: string } }>
+    usage?: { prompt_tokens?: number; completion_tokens?: number }
+  }
+  console.info(
+    'Groq', images.length ? 'beeld' : 'tekst', result.usage?.prompt_tokens, result.usage?.completion_tokens,
+    'per minuut', response.headers.get('x-ratelimit-limit-tokens'),
+    'verzoeken', response.headers.get('x-ratelimit-remaining-requests'),
+  )
+  const choice = result.choices?.[0]
+  if (choice?.finish_reason === 'length') return tooLong()
+  try {
+    return { data: JSON.parse(choice?.message?.content ?? '') }
+  } catch {
+    return incomplete()
+  }
+}

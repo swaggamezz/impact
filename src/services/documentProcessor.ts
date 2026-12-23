@@ -7,10 +7,11 @@ import {
   type AiInput,
   type UploadedPart,
 } from './aiExtraction'
-import { ApiError } from './apiClient'
+import { ApiError, usesPageWindows } from './apiClient'
 import { isAiEnabled } from './extractionConfig'
 import { extractConnectionsFromText } from './extractorService'
 import { prepareImage } from './imageService'
+import { canvasToDataUrl, extractInWindows, splitText } from './windowExtraction'
 import { DocumentError } from './documentError'
 import {
   isEncrypted,
@@ -43,6 +44,14 @@ const processPhoto = async (file: File, options: ProcessOptions): Promise<Proces
       options.onProgress?.(0.1 + progress * 0.8, 'Bezig met OCR'),
     )
     return { connections: extractConnectionsFromText(text, { source: 'OCR_PHOTO' }), warnings: [] }
+  }
+  if (usesPageWindows()) {
+    return extractInWindows([{ page: 1, image: () => canvasToDataUrl(canvas) }], {
+      source: 'OCR_PHOTO',
+      fileName: file.name,
+      signal: options.signal,
+      onProgress: scaled(options, 0.1, 1),
+    })
   }
   const parts: UploadedPart[] = []
   try {
@@ -87,6 +96,21 @@ const processPdf = async (file: File, options: ProcessOptions): Promise<ProcessR
         connections: extractConnectionsFromText(texts.join('\n'), { source: 'OCR_PDF' }),
         warnings: [],
       }
+    }
+
+    if (usesPageWindows()) {
+      return await extractInWindows(
+        pageTexts.map((text, index) => ({
+          page: index + 1,
+          ...(text ? { text } : { image: async () => canvasToDataUrl(await renderPage(pdf, index + 1)) }),
+        })),
+        {
+          source: 'OCR_PDF',
+          fileName: file.name,
+          signal,
+          onProgress: scaled(options, 0.05, 1),
+        },
+      )
     }
 
     const encrypted = await isEncrypted(pdf)
@@ -192,6 +216,17 @@ const processWord = async (file: File, options: ProcessOptions): Promise<Process
   }
   if (!isAiEnabled()) {
     return { connections: extractConnectionsFromText(text, { source: 'EXCEL' }), warnings: [] }
+  }
+  if (usesPageWindows()) {
+    return extractInWindows(
+      splitText(html.replace(/<\/(p|tr|h\d|li)>/g, '$&\n')).map((text) => ({ page: 0, text })),
+      {
+        source: 'EXCEL',
+        fileName: file.name,
+        signal: options.signal,
+        onProgress: scaled(options, 0.2, 1),
+      },
+    )
   }
   const plain = html.replace(/<[^>]+>/g, '\n').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
   return extractWithAi(
