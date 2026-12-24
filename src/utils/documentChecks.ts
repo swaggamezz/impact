@@ -137,9 +137,31 @@ const checkPostcode = (items: ConnectionDraft[], text: string) =>
       new RegExp(`${escape(item.deliveryStreet)}\\s+${escape(item.deliveryHouseNumber ?? '')}[^\\n]{0,20}?(${code}\\s?[A-Z]{2})\\b`, 'i').exec(text)?.[1]
     const found = beside || (options.length === 1 ? options[0] : '')
     if (!found) return flag(item, ['deliveryPostcode'])
-    return { ...item, deliveryPostcode: `${code} ${found.slice(-2).toUpperCase()}` }
+    const letters = found.slice(-2).toUpperCase()
+    const city = item.deliveryCity?.trim()
+    return {
+      ...item,
+      deliveryPostcode: `${code} ${letters}`,
+      // De letters belanden dan soms voor de plaatsnaam: "KL Oss".
+      deliveryCity: city?.startsWith(`${letters} `) ? city.slice(3) : item.deliveryCity,
+    }
+  })
+
+/** Staan er datums in de rij van de EAN en hoort de einddatum daar niet bij, dan is het een andere rij. */
+const checkContractEnd = (items: ConnectionDraft[], text: string) =>
+  items.map((item) => {
+    if (!item.eanCode || !item.contractEnd) return item
+    const dates = positionsOf(item.eanCode, text).flatMap((at) =>
+      [...lineAt(text, at).matchAll(/\b(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})\b/g)].map(
+        ([, day, month, year]) => `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`,
+      ),
+    )
+    return dates.length === 0 || dates.includes(item.contractEnd) ? item : flag(item, ['contractEnd'])
   })
 
 /** Controles met gewone code op wat de AI uit de tekst haalde. */
 export const checkAgainstDocument = (items: ConnectionDraft[], text: string) =>
-  checkCompany(checkAddresses(checkKvk(checkIban(items, text), text), text), text)
+  checkContractEnd(
+    checkCompany(checkAddresses(checkKvk(checkIban(checkPostcode(items, text), text), text), text), text),
+    text,
+  )
