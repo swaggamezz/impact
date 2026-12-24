@@ -59,12 +59,23 @@ it('zet een verschoven rij terug bij het adres van zijn eigen groep', () => {
   expect(result[4].uncertainFields ?? []).toEqual([])
 })
 
-it('markeert een naam die niet bij de rij hoort', () => {
-  const document = 'Delta Vastgoed B.V.  30112233  871687110000000012\nDelta Horeca B.V.  30445566  871687110000000029'
+it('neemt naam en KvK over uit de rij van de EAN', () => {
+  const document =
+    'Delta Groep\nDelta Vastgoed B.V. 30112233 871687110000000012 E Liander N.V.\nDelta Horeca B.V. 30445566 871687110000000029 G'
   const [first, second] = checkAgainstDocument(
-    ['871687110000000012', '871687110000000029'].map((eanCode) => item({ eanCode, tenaamstelling: 'Delta Vastgoed B.V.' })),
+    ['871687110000000012', '871687110000000029'].map((eanCode) =>
+      item({ eanCode, tenaamstelling: 'Delta Vastgoed B.V.', kvkNumber: '30112233' }),
+    ),
     document,
   )
   expect(first.uncertainFields ?? []).toEqual([])
+  expect(second).toMatchObject({ tenaamstelling: 'Delta Horeca B.V.', kvkNumber: '30445566' })
   expect(second.uncertainFields).toContain('tenaamstelling')
+})
+
+it('kiest het KvK-nummer van de klant als dat van de leverancier er ook staat', () => {
+  const document = 'NoordStroom N.V. KvK 02099887  BTW NL801234567B01\nKvK-nummer klant: 08155667'
+  const [result] = checkAgainstDocument([item({ kvkNumber: '02099887' })], document)
+  expect(result.kvkNumber).toBe('08155667')
+  expect(result.uncertainFields).toContain('kvkNumber')
 })

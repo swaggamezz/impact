@@ -1,5 +1,5 @@
 import type { ConnectionDraft } from '../models/connection'
-import { isValidIban } from './validation'
+import { isValidIban, isValidKvk } from './validation'
 
 const same = (value?: string) => (value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 const flag = (item: ConnectionDraft, fields: string[]): ConnectionDraft => ({
@@ -71,27 +71,58 @@ const checkAddresses = (items: ConnectionDraft[], text: string) => {
   })
 }
 
-const COMPANY = /(?:^(?:stichting|vereniging|co[öo]peratie)\b.+|.+\b(?:b\.?v\.?|n\.?v\.?|v\.?o\.?f\.?))$/i
+const COMPANY =
+  /(?:\b(?:Stichting|Vereniging|Co[öo]peratie)(?: +[A-Z][\w&'’.-]*)+|(?:[A-Z][\w&'’.-]* +(?:(?:&|en|van|de|der|den) +)*){1,6}(?:B\.?V\.?|N\.?V\.?|V\.?O\.?F\.?)(?![\w]))/g
 const OTHER_PARTY =
   /liander|enexis|stedin|tennet|coteq|rendo|westland infra|fluvius|eneco|vattenfall|essent|engie|greenchoice|budget energie|energie direct|impact energy/i
 
-/** Staat er in de rij van een EAN een andere bedrijfsnaam, dan klopt de tenaamstelling waarschijnlijk niet. */
+const lineAt = (text: string, at: number) => {
+  const end = text.indexOf('\n', at)
+  return text.slice(text.lastIndexOf('\n', at) + 1, end < 0 ? undefined : end)
+}
+
+/** Een overzicht met meerdere BV's: de naam in de rij van de EAN gaat voor de naam bovenaan. */
 const checkCompany = (items: ConnectionDraft[], text: string) =>
   items.map((item) => {
-    if (!item.eanCode || !item.tenaamstelling) return item
-    const names = positionsOf(item.eanCode, text)
-      .flatMap((at) => {
-        const end = text.indexOf('\n', at)
-        return text.slice(text.lastIndexOf('\n', at) + 1, end < 0 ? undefined : end).split(/\s{2,}/)
-      })
-      .map((cell) => cell.trim())
-      .filter((cell) => COMPANY.test(cell) && !OTHER_PARTY.test(cell) && !/\d{8}/.test(cell))
-    if (names.length === 0) return item
+    if (!item.eanCode) return item
+    const lines = positionsOf(item.eanCode, text).map((at) => lineAt(text, at))
+    const names = [...new Set(lines.flatMap((line) => line.match(COMPANY) ?? []))].filter(
+      (name) => !OTHER_PARTY.test(name) && same(name) !== same(item.supplier),
+    )
+    if (names.length !== 1) return item
     const own = same(item.tenaamstelling)
-    if (names.some((name) => same(name).includes(own) || own.includes(same(name)))) return item
-    return flag(item, ['tenaamstelling', 'kvkNumber', 'iban'].filter((field) => item[field as 'iban']))
+    const [name] = names
+    const numbers = [...new Set(lines.flatMap((line) => line.match(/(?<![\d.])\d{8}(?![\d.])/g) ?? []))].filter(
+      (number) => number !== item.meterNumber,
+    )
+    if (own && (same(name).includes(own) || own.includes(same(name)))) {
+      const replace = numbers.length === 1 && numbers[0] !== item.kvkNumber
+      return replace && isValidKvk(numbers[0]) ? flag({ ...item, kvkNumber: numbers[0] }, ['kvkNumber']) : item
+    }
+    return flag(
+      { ...item, tenaamstelling: name.trim(), kvkNumber: numbers.length === 1 ? numbers[0] : undefined },
+      ['tenaamstelling', 'kvkNumber', ...(item.iban ? ['iban'] : [])],
+    )
   })
+
+const KVK = /(?:kvk|k\.v\.k\.|kamer van koophandel|handelsregister|chamber of commerce)[^\d\n]{0,40}(\d{8})(?!\d)/gi
+
+/** Staan er meer KvK-nummers, dan is er vaak een van de leverancier. */
+const checkKvk = (items: ConnectionDraft[], text: string) => {
+  const found = new Map<string, string>()
+  for (const match of text.matchAll(KVK)) {
+    found.set(match[1], `${found.get(match[1]) ?? ''}\n${match[0]}`)
+  }
+  if (found.size < 2) return items
+  const customer = [...found]
+    .filter(([, label]) => /klant|contractant|afnemer|uw kvk|customer/i.test(label))
+    .map(([number]) => number)
+  return items.map((item) => {
+    if (!item.kvkNumber || !found.has(item.kvkNumber) || customer.includes(item.kvkNumber)) return item
+    return flag(customer.length === 1 ? { ...item, kvkNumber: customer[0] } : item, ['kvkNumber'])
+  })
+}
 
 /** Controles met gewone code op wat de AI uit de tekst haalde. */
 export const checkAgainstDocument = (items: ConnectionDraft[], text: string) =>
-  checkCompany(checkAddresses(checkIban(items, text), text), text)
+  checkCompany(checkAddresses(checkKvk(checkIban(items, text), text), text), text)
