@@ -12,6 +12,10 @@ const folder = () => (process.env.VERCEL_ENV === 'production' ? 'productie' : 't
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
+// Bij grotere dossiers geeft de opslag een zwakke etag (W/"...") terug. Opslaan met
+// ifMatch lukt alleen met de sterke vorm, anders lijkt elke wijziging een conflict.
+const strongEtag = (etag: string) => etag.replace(/^W\//, '')
+
 const download = async (pathname: string, etag?: string) => {
   const result = await get(pathname, {
     access: 'private',
@@ -24,7 +28,7 @@ const download = async (pathname: string, etag?: string) => {
     headers: {
       'Content-Type': 'application/octet-stream',
       'Cache-Control': 'no-store',
-      'x-dossier-version': encodeURIComponent(result.blob.etag),
+      'x-dossier-version': encodeURIComponent(strongEtag(result.blob.etag)),
     },
   })
 }
@@ -51,7 +55,7 @@ async function handler(request: Request) {
   const url = new URL(request.url, 'http://localhost')
   let version = ''
   try {
-    version = decodeURIComponent(request.headers.get('x-dossier-version') ?? '')
+    version = strongEtag(decodeURIComponent(request.headers.get('x-dossier-version') ?? ''))
   } catch {
     return json(400, { error: 'Ongeldige versie.' })
   }
@@ -101,7 +105,7 @@ async function handler(request: Request) {
       allowOverwrite: Boolean(version),
       ...(version ? { ifMatch: version } : {}),
     })
-    return json(200, { version: encodeURIComponent(saved.etag) })
+    return json(200, { version: encodeURIComponent(strongEtag(saved.etag)) })
   } catch (error) {
     const message = error instanceof Error ? error.message : ''
     if (error instanceof BlobPreconditionFailedError || /already exists/i.test(message)) {
