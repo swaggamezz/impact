@@ -6,7 +6,7 @@ Mobile-first PWA intake-tool voor Impact Energy (consultant, geen leverancier).
 - React + Vite + TypeScript + Tailwind
 - Documenten lezen: Claude API, `pdfjs-dist`, `pdf-lib`
 - Import/export: `xlsx` + `jspdf`
-- Opslag: IndexedDB (fallback localStorage)
+- Opslag: IndexedDB (fallback localStorage), optioneel versleuteld online via Vercel Blob
 
 ## Belangrijkste routes
 - `/` Home (alleen acties)

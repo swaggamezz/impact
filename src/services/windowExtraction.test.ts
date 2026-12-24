@@ -51,7 +51,7 @@ describe('extractInWindows', () => {
 
   it('herstelt een verschreven EAN met de tekst, zonder dubbele aansluiting', async () => {
     const typo = `${ean(1).slice(0, 8)}0${ean(1).slice(8)}`
-    const mock = mockAi(() => result({ connections: [{ eanCode: typo }, { eanCode: ean(200) }] }))
+    const mock = mockAi(() => result({ customer: { tenaamstelling: 'Bakker BV' }, connections: [{ eanCode: typo }, { eanCode: ean(200) }] }))
     const text = `EAN ${ean(1)}\nEAN ${ean(200)}`
     const { connections } = await extractInWindows([{ page: 1, text }], options)
     expect(connections.map((item) => item.eanCode)).toEqual([ean(1), ean(200)])

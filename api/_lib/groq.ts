@@ -23,6 +23,10 @@ Geef alleen JSON: {"customer":{...},"connections":[{...}],"warning":""}. Laat el
 - Neem van elke tabelrij alle kolommen mee, ook een los huisnummer of meternummer.
 - Zet een meternummer alleen bij het product waar het bij hoort (stroom of gas). Weet je dat niet, laat het dan weg.
 - Vul KvK-nummer en IBAN van de klant altijd in als ze er staan, ook als ze maar één keer in een kop of regel voorkomen.
+- Vul customer.tenaamstelling altijd in als de naam van de klant ergens staat, ook als die alleen in de titel of kop staat.
+- Heeft een tabel een kolom met bedrijf, entiteit of KvK, of verschilt de klant per blok, vul dan bij ELKE aansluiting tenaamstelling en kvkNumber uit die rij in.
+- Bij groepen met een adres als tussenkop horen alle rijen eronder bij dat adres, tot de volgende tussenkop.
+- Staan er meer IBAN's, neem dan alleen het rekeningnummer waarvan wordt geïncasseerd of dat bij de klant staat, nooit dat van de leverancier.
 - customer: tenaamstelling (klantnaam), legalForm, kvkNumber, vatNumber, iban, authorizedSignatory, authorizedSignatoryRole, contactEmail, contactPhone, website, invoiceEmail, invoiceStreet, invoiceHouseNumber, invoiceHouseNumberAddition, invoicePostcode, invoiceCity, supplier (één naam van de energieleverancier, bijv. Eneco).
 - connections: eanCode (18 cijfers), product (${PRODUCTS.join('|')}), deliveryStreet, deliveryHouseNumber (alleen cijfers), deliveryHouseNumberAddition, deliveryPostcode, deliveryCity, gridOperator (netbeheerder), marketSegment (${SEGMENTS.join('|')}), meterNumber, telemetryCode, telemetryType (${TELEMETRY_TYPES.join('|')}), contractNumber, contractEnd (JJJJ-MM-DD), annualUsageNormal (met eenheid), annualUsageLow, notes, page, uncertainFields. Alleen als het afwijkt van customer ook: tenaamstelling, kvkNumber, iban, supplier.`
 

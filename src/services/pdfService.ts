@@ -4,6 +4,7 @@ import {
   type PDFDocumentProxy,
 } from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { layoutText } from '../utils/pdfText'
 import { DocumentError } from './documentError'
 
 GlobalWorkerOptions.workerSrc = pdfWorker
@@ -39,10 +40,7 @@ export const isEncrypted = async (pdf: PDFDocumentProxy) => {
   return Boolean((info as { EncryptFilterName?: string | null }).EncryptFilterName)
 }
 
-/**
- * Leest de tekstlaag per pagina. Een lege string betekent: gescande pagina.
- * Tekst wordt per regel gegroepeerd zodat cijfers uit andere rijen niet plakken.
- */
+/** Leest de tekstlaag per pagina. Een lege string betekent: gescande pagina. */
 export const readPageTexts = async (
   pdf: PDFDocumentProxy,
   signal?: AbortSignal,
@@ -54,20 +52,7 @@ export const readPageTexts = async (
     try {
       const page = await pdf.getPage(index)
       const content = await page.getTextContent()
-      let previousY: number | null = null
-      let previousEnd = 0
-      for (const item of content.items) {
-        if (!('str' in item)) continue
-        const x = item.transform[4] as number
-        const y = item.transform[5] as number
-        if (previousY !== null && Math.abs(y - previousY) > 2) text += '\n'
-        else if (x - previousEnd > 12) text += '  '
-        else if (x - previousEnd > 1) text += ' '
-        text += item.str
-        if (item.hasEOL) text += '\n'
-        previousY = item.str || item.hasEOL ? y : previousY
-        previousEnd = x + item.width
-      }
+      text = layoutText(content.items.flatMap((item) => ('str' in item ? [item] : [])))
       page.cleanup()
     } catch {
       text = ''

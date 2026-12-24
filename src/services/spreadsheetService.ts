@@ -6,6 +6,7 @@ import {
   type ConnectionDraft,
 } from '../models/connection'
 import { normalizeDate, normalizeGridOperator, normalizePostcode, normalizeUsage } from '../utils/normalize'
+import { readOwnHeaders } from '../utils/exportColumns'
 import { mapColumnsWithAi } from './aiExtraction'
 import { isAbortError } from './apiClient'
 import {
@@ -95,7 +96,7 @@ const readCsv = (data: ArrayBuffer): Sheet[] => {
       rows: parsed.data.map((row) =>
         row.map((value) => {
           // ="8716..." is een bekende truc om EAN's als tekst te bewaren.
-          const cell = String(value ?? '').trim().replace(/^="(.*)"$/, '$1')
+          const cell = String(value ?? '').trim().replace(/^="(.*)"$/, '$1').replace(/^'(?=[=+@-])/, '')
           return { text: cell, lossy: /^\d([.,]\d+)?e\+?\d{2}$/i.test(cell) }
         }),
       ),
@@ -165,6 +166,12 @@ const applyAddress = (draft: ConnectionDraft, prefix: 'delivery' | 'invoice', va
   const target = draft as unknown as Record<string, unknown>
   const address = parseAddress(value)
   const location = findPostcodeAndCity(value.replace(/,/g, '\n'), false)
+  const known = target[`${prefix}HouseNumber`]
+  if (address && known && known !== address.houseNumber) {
+    // Het nummer staat in een eigen kolom, dus hier hoort het bij de naam: "Plein 1944".
+    target[`${prefix}Street`] = value.split(',')[0].trim()
+    return
+  }
   target[`${prefix}Street`] = address?.street ?? value.split(',')[0].trim()
   if (address) {
     target[`${prefix}HouseNumber`] ??= address.houseNumber
@@ -222,7 +229,19 @@ const rowToConnection = (
   if (!draft.eanCode && !lossyEan && !draft.meterNumber && !draft.deliveryStreet && !draft.deliveryPostcode) {
     return null
   }
-  if (draft.invoiceStreet || draft.invoicePostcode) draft.invoiceSameAsDelivery = false
+  const { invoiceStreet, invoiceHouseNumber, invoicePostcode } = draft
+  if (
+    draft.invoiceSameAsDelivery === true &&
+    invoiceStreet === draft.deliveryStreet &&
+    invoiceHouseNumber === draft.deliveryHouseNumber &&
+    invoicePostcode === draft.deliveryPostcode
+  ) {
+    for (const key of ['Street', 'HouseNumber', 'HouseNumberAddition', 'Postcode', 'City'] as const) {
+      delete draft[`invoice${key}`]
+    }
+  } else if (invoiceStreet || invoicePostcode) {
+    draft.invoiceSameAsDelivery = false
+  }
   draft.origin = origin
   return { connection: draft, lossyEan }
 }
@@ -256,7 +275,8 @@ export const extractFromSpreadsheet = async (
     const dataRows = sheet.rows.slice(headerIndex + 1)
     if (dataRows.length === 0) continue
 
-    let mapping = mapByRules(headers)
+    const own = readOwnHeaders(headers.map((header) => header.text)) as Map<number, Field> | null
+    let mapping = own ?? mapByRules(headers)
     const isUsedColumn = (index: number) => dataRows.some((row) => row[index]?.text)
     const unmapped = () =>
       headers
@@ -266,7 +286,7 @@ export const extractFromSpreadsheet = async (
     // De AI krijgt alleen de koppen en vijf voorbeeldrijen. De rijen zelf worden
     // exact overgenomen, dus daar kan niets verkeerd gelezen worden.
     const mappedFields = new Set(mapping.values())
-    if (options.useAi && (unmapped().length > 0 || !mappedFields.has('eanCode'))) {
+    if (!own && options.useAi && (unmapped().length > 0 || !mappedFields.has('eanCode'))) {
       try {
         const samples = dataRows.filter((row) => row.some((cell) => cell.text)).slice(0, 5)
         const suggested = await mapColumnsWithAi(
@@ -310,7 +330,7 @@ export const extractFromSpreadsheet = async (
       )
     }
     const ignored = unmapped().map(({ header }) => header)
-    if (sheetCount > 0 && ignored.length > 0) {
+    if (!own && sheetCount > 0 && ignored.length > 0) {
       warnings.push(`Kolommen niet gebruikt${sheetLabel}: ${ignored.join(', ')}.`)
     }
   }

@@ -25,12 +25,13 @@ Wat de app wel doet:
 - Excel/CSV-import met kolomherkenning (alle tabbladen)
 - validatie van verplichte velden
 - lokale opslag in browser (IndexedDB, met localStorage fallback)
+- optioneel een versleutelde kopie online, zodat meerdere apparaten hetzelfde dossier zien
 - export naar Excel, CSV en PDF
 
 Wat de app niet doet:
 - geen marktpartij-check of EAN echt bestaat
 - geen automatische verificatie bij netbeheerder-portalen
-- standaard geen centrale backend/database
+- geen accounts per gebruiker of per klant
 
 Belangrijk:
 - veld `Leverancier` wordt **niet** automatisch gevuld met "Impact Energy"
@@ -193,7 +194,6 @@ Verplichte velden:
 - Tenaamstelling
 - KvK
 - IBAN
-- Tekenbevoegde
 - Telemetriecode / Meetcode (ONBEKEND mag)
 - Leveringsadres (postcode, huisnummer, straat, plaats)
 - Marktsegment
@@ -224,6 +224,7 @@ OCR-specifieke melding bij postcode-fout:
 Waarschuwingen (niet blokkeren):
 - product `Onbekend`
 - marktsegment `Onbekend`
+- tekenbevoegde ontbreekt
 - adres twijfel (`addressWarning`)
 - velden die de AI niet zeker wist of die niet in de tekst van de PDF staan (`uncertainFields`)
 
@@ -268,6 +269,7 @@ Dezelfde EAN in meerdere bestanden wordt een aansluiting. Lege velden worden aan
 - `GET /api/session`: toegang en configuratie
 - `POST /api/files`, `DELETE /api/files`: tijdelijk bestand bij de AI-dienst (wordt na afloop verwijderd, verloopt anders na 2 uur)
 - `POST /api/extract`: leest een document; antwoordt met NDJSON
+- `GET /api/dossier`, `PUT /api/dossier`: versleuteld online dossier
 - `GET /api/kvk/search`, `GET /api/kvk/profile`
 
 ---
@@ -279,6 +281,8 @@ Dezelfde EAN in meerdere bestanden wordt een aansluiting. Lege velden worden aan
 | `ANTHROPIC_API_KEY` | een van beide | sleutel van Claude; gaat voor als beide er staan |
 | `GROQ_API_KEY` | een van beide | sleutel van Groq; leest per paar pagina's, trager en minder betrouwbaar |
 | `APP_ACCESS_CODE` | ja | pincode van 4 cijfers die gebruikers invullen; zonder code weigert de API alles |
+| `BLOB_READ_WRITE_TOKEN` | voor online opslag | wordt door Vercel gezet als er een private Blob-opslag aan het project hangt |
+| `DOSSIER_KEY_HASH` | voor online opslag | controlegetal van het wachtwoord; maak het met `node scripts/dossier-wachtwoord.mjs` |
 | `ANTHROPIC_MODEL` | nee | ander model |
 | `KVK_ENV` | nee | `test` (standaard) of `prod` |
 | `KVK_API_KEY` | bij `prod` | sleutel van developers.kvk.nl |
@@ -299,13 +303,23 @@ Gedrag:
 - fallback `localStorage`
 
 Belangrijk voor business:
-- data staat lokaal in 1 browser op 1 apparaat
-- andere klanten op andere apparaten zien die data niet
-- meerdere gebruikers op exact hetzelfde device/browser-profiel delen wel dezelfde lokale opslag
+- zonder online opslag staat data lokaal in 1 browser op 1 apparaat
+- meerdere gebruikers op exact hetzelfde device/browser-profiel delen dezelfde lokale opslag
 
-Conclusie:
-- goed voor eenvoudige intake
-- voor echte multi-tenant organisatie-opslag is later een backend nodig
+### Online opslag
+Code: `src/services/cloudSync.ts`, `src/utils/dossierCrypto.ts`, `src/utils/mergeDossier.ts`, `api/dossier.ts`.
+
+- Aanzetten op Home met een apart wachtwoord. Dat wachtwoord verlaat de browser niet: er worden twee sleutels van gemaakt, een voor toegang en een om te versleutelen (PBKDF2 en AES-GCM). De server bewaart alleen onleesbare gegevens.
+- Wijzigingen gaan na enkele seconden online. Andere apparaten halen ze op bij het openen en als de app weer in beeld komt.
+- Per aansluiting wint de laatste wijziging. Wissen geldt voor alle gekoppelde apparaten.
+- Per dag met wijzigingen blijft de stand van daarvoor 30 dagen bewaard; terugzetten kan op Home.
+- Iedereen met het wachtwoord ziet hetzelfde dossier. Geef het dus niet aan klanten.
+- Testversie en productie gebruiken een eigen map in dezelfde opslag.
+- Is het wachtwoord kwijt, dan is de online kopie niet meer te openen. De gegevens op gekoppelde apparaten blijven staan.
+
+Nieuw wachtwoord: exporteer eerst het dossier, voer `node scripts/dossier-wachtwoord.mjs` uit, zet de uitkomst in `DOSSIER_KEY_HASH`, verwijder `productie/dossier.bin` in Vercel (Storage) en deploy opnieuw. Koppel daarna elk apparaat los en opnieuw aan.
+
+Het gratis pakket van Vercel heeft een maandlimiet (2.000 keer opslaan). Is die op, dan blijft lokaal werken gewoon mogelijk.
 
 ---
 
@@ -390,12 +404,8 @@ Voor AI extractie:
 ## 15. PWA status
 
 Huidige status:
-- app is mobile-first en werkt als webapp
-- maar er is nu nog geen actieve service worker/manifest-config in de codebase
-
-Voor volledige PWA ("Add to Home Screen" + offline caching):
-- voeg manifest toe
-- voeg service worker toe (bijv. via `vite-plugin-pwa`)
+- `public/manifest.webmanifest` en `public/sw.js`: de app kan op het beginscherm en opent zonder internet
+- documenten lezen, KvK en online opslag hebben wel internet nodig
 
 ---
 
@@ -404,13 +414,11 @@ Voor volledige PWA ("Add to Home Screen" + offline caching):
 Huidige beperkingen:
 - slechte foto's blijven gevoelig; controleer altijd
 - één pincode van 4 cijfers voor iedereen; na 5 fouten een kwartier dicht, maar dat telt per serverproces
-- het dossier staat alleen in de browser van het apparaat zelf
 - geen centrale gebruikersaccounts
 - geen backend audittrail
 
 Aanbevolen volgende stappen:
-- PWA afronden
-- centrale backend met auth en tenant-isolatie
+- accounts per gebruiker met een eigen dossier per klant
 - een vaste testset met echte documenten om de kwaliteit te meten
 
 ---
@@ -424,4 +432,4 @@ De intake-app is nu bruikbaar als productiegerichte webapp voor eenvoudige, snel
 - duidelijke validatie
 - exportmogelijkheden
 
-Documenten lezen loopt via een serverless AI-route. Opslag blijft lokaal in de browser.
+Documenten lezen loopt via een serverless AI-route. Opslag is lokaal in de browser, met een optionele versleutelde kopie online.

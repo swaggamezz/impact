@@ -1,4 +1,5 @@
 import type { ConnectionDraft } from '../models/connection'
+import { checkAgainstDocument } from '../utils/documentChecks'
 import { findReliableEanCodes, hasValidEanChecksum } from '../utils/ean'
 import { mergeByEan } from '../utils/mergeConnections'
 import {
@@ -225,7 +226,6 @@ const repairEans = (connections: RawRecord[], textEans: string[]) => {
   }
 }
 
-const CUSTOMER_HINT = /klant|contractant|afnemer|naam|t\.a\.v|b\.?v\.?(\W|$)|v\.?o\.?f|stichting|vereniging/i
 const nameOf = (customer: unknown) =>
   isRecord(customer)
     ? str(customer.tenaamstelling) || str(customer.legalName) || str(customer.tradeName) || str(customer.name)
@@ -337,7 +337,7 @@ export const extractInWindows = async (
 
   // Het model laat de klantnaam soms weg, ook als die er duidelijk staat. Dan vragen we die na.
   if (answers.length > 0 && !answers.some(({ data }) => nameOf(data.customer))) {
-    const window = windows.find((item) => !item[0].image && CUSTOMER_HINT.test(textOf(item)))
+    const window = windows.find((item) => !item[0].image)
     if (window) {
       const extra = await readWindow(
         window,
@@ -366,7 +366,7 @@ export const extractInWindows = async (
   }
 
   const companyAddress = usesCompanyAddress(windows.map(textOf).join('\n'))
-  const connections = mergeByEan(
+  const merged = mergeByEan(
     answers.flatMap(({ data, window }, index) => {
       if (str(data.warning)) warnings.push(str(data.warning))
       const own = customers[index]
@@ -392,6 +392,7 @@ export const extractInWindows = async (
         })
     }),
   ).connections
+  const connections = checkAgainstDocument(merged, windows.map(textOf).join('\n'))
 
   const final = new Set(connections.map((item) => item.eanCode))
   const missing = [...new Set(findReliableEanCodes(windows.map(textOf).join('\n')))].filter(
