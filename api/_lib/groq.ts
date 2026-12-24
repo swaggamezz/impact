@@ -54,7 +54,9 @@ export const runGroq = async (input: GroqInput, signal: AbortSignal): Promise<Gr
   if (!('failure' in result) || result.failure.code !== 'daily_limit') return result
   const backup = await callGroq(BACKUP_TEXT_MODEL, input, images, signal)
   if ('data' in backup && input.mode === 'document' && typeof backup.data === 'object' && backup.data) {
-    return { data: { ...backup.data, warning: BACKUP_WARNING } }
+    const own = (backup.data as { warning?: unknown }).warning
+    const warning = [BACKUP_WARNING, typeof own === 'string' ? own : ''].filter(Boolean).join(' ')
+    return { data: { ...backup.data, warning } }
   }
   return backup
 }
