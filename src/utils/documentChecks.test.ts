@@ -94,3 +94,12 @@ it('vult weggelaten postcodeletters aan uit de tekst', () => {
   expect(second.uncertainFields).toContain('deliveryPostcode')
   expect(belgian.uncertainFields ?? []).toEqual([])
 })
+
+it('laat het enige IBAN in een contract met rust, maar op een factuur niet', () => {
+  const values = { iban: 'NL91ABNA0417164300', tenaamstelling: 'Zon Energie B.V.', supplier: 'Zon Energie B.V.' }
+  const [contract] = checkAgainstDocument([item(values)], 'Contract\nIBAN NL91ABNA0417164300')
+  expect(contract.uncertainFields ?? []).toEqual([])
+  expect(contract.supplier).toBeUndefined()
+  const [invoice] = checkAgainstDocument([item(values)], 'Factuurnummer 12\nIBAN NL91ABNA0417164300')
+  expect(invoice.uncertainFields).toEqual(['iban'])
+})

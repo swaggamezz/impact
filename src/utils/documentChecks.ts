@@ -23,6 +23,8 @@ const checkIban = (items: ConnectionDraft[], text: string) => {
     found.set(iban, found.get(iban) || CUSTOMER_IBAN.test(line))
   }
   const customer = [...found].filter(([, own]) => own).map(([iban]) => iban)
+  // Eén IBAN op een factuur is vaak dat van de leverancier; in een contract juist dat van de klant.
+  if (found.size === 1 && !/factuur\s*(?:nummer|datum|nr)/i.test(text)) return items
   return items.map((item) => {
     const iban = item.iban?.replace(/\s/g, '')
     if (!iban || !found.has(iban) || customer.includes(iban)) return item
@@ -83,7 +85,10 @@ const lineAt = (text: string, at: number) => {
 
 /** Een overzicht met meerdere BV's: de naam in de rij van de EAN gaat voor de naam bovenaan. */
 const checkCompany = (items: ConnectionDraft[], text: string) =>
-  items.map((item) => {
+  items.map((source) => {
+    // Een klant met "energie" in de naam wordt soms ook als leverancier ingevuld.
+    const ownSupplier = source.supplier && same(source.supplier) === same(source.tenaamstelling)
+    const item = ownSupplier ? { ...source, supplier: undefined } : source
     if (!item.eanCode) return item
     const lines = positionsOf(item.eanCode, text).map((at) => lineAt(text, at))
     const names = [...new Set(lines.flatMap((line) => line.match(COMPANY) ?? []))].filter(
