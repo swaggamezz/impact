@@ -79,3 +79,18 @@ it('kiest het KvK-nummer van de klant als dat van de leverancier er ook staat', 
   expect(result.kvkNumber).toBe('08155667')
   expect(result.uncertainFields).toContain('kvkNumber')
 })
+
+it('vult weggelaten postcodeletters aan uit de tekst', () => {
+  const document = 'Strandweg 18a, 2042 JA Zandvoort\nHaltestraat 60, 2042 LN Zandvoort\nBerchem 2600'
+  const [first, second, belgian] = checkAgainstDocument(
+    [
+      item({ deliveryStreet: 'Strandweg', deliveryHouseNumber: '18', deliveryPostcode: '2042' }),
+      item({ deliveryStreet: 'Onbekend', deliveryPostcode: '2042' }),
+      item({ deliveryPostcode: '2600' }),
+    ],
+    document,
+  )
+  expect(first.deliveryPostcode).toBe('2042 JA')
+  expect(second.uncertainFields).toContain('deliveryPostcode')
+  expect(belgian.uncertainFields ?? []).toEqual([])
+})

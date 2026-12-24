@@ -123,6 +123,23 @@ const checkKvk = (items: ConnectionDraft[], text: string) => {
   })
 }
 
+const escape = (value: string) => value.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Soms laat de AI de letters van een postcode weg. "2042" lijkt dan op een Belgische postcode. */
+const checkPostcode = (items: ConnectionDraft[], text: string) =>
+  items.map((item) => {
+    const code = item.deliveryPostcode?.trim() ?? ''
+    if (!/^\d{4}$/.test(code)) return item
+    const options = [...new Set((text.match(POSTCODE) ?? []).filter((found) => found.startsWith(code)))]
+    if (options.length === 0) return item
+    const beside =
+      item.deliveryStreet &&
+      new RegExp(`${escape(item.deliveryStreet)}\\s+${escape(item.deliveryHouseNumber ?? '')}[^\\n]{0,20}?(${code}\\s?[A-Z]{2})\\b`, 'i').exec(text)?.[1]
+    const found = beside || (options.length === 1 ? options[0] : '')
+    if (!found) return flag(item, ['deliveryPostcode'])
+    return { ...item, deliveryPostcode: `${code} ${found.slice(-2).toUpperCase()}` }
+  })
+
 /** Controles met gewone code op wat de AI uit de tekst haalde. */
 export const checkAgainstDocument = (items: ConnectionDraft[], text: string) =>
   checkCompany(checkAddresses(checkKvk(checkIban(items, text), text), text), text)
