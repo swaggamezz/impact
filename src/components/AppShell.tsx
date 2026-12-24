@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   House,
@@ -15,6 +15,7 @@ import {
 import { useReview } from '../contexts/reviewContext'
 import { demoMode } from '../services/storageService'
 import { exitDemo } from '../utils/dossier'
+import { getCloudState, startCloudSync, subscribeCloud } from '../services/cloudSync'
 import { currentSession, setAccessCode } from '../services/apiClient'
 
 const lock = () => {
@@ -31,6 +32,8 @@ const nav = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   const help = useRef<HTMLDialogElement>(null)
+  const cloud = useSyncExternalStore(subscribeCloud, getCloudState)
+  useEffect(() => startCloudSync(), [])
   const { connections } = useReview()
   const active = ['/', '/beheer'].includes(pathname)
     ? pathname
@@ -92,7 +95,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ],
           [
             'Wat gebeurt er met mijn gegevens?',
-            'Je dossier staat in deze browser. Anderen met hetzelfde browserprofiel kunnen het zien. Documenten gaan bij AI-analyse naar de ingestelde AI-dienst. Voor adrescontrole en bedrijfsgegevens gebruiken we PDOK en ' +
+            'Je dossier staat in deze browser. Anderen met hetzelfde browserprofiel kunnen het zien. Zet je de online opslag aan, dan staat er ook een versleutelde kopie online die alleen met het wachtwoord te lezen is. Documenten gaan bij AI-analyse naar de ingestelde AI-dienst. Voor adrescontrole en bedrijfsgegevens gebruiken we PDOK en ' +
               (currentSession()?.kvkTestMode ? 'de KVK-testomgeving.' : 'de KVK.'),
           ],
           [
@@ -137,7 +140,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       <footer className="wrap flex flex-wrap items-center justify-between gap-3">
         <span className="flex items-center gap-2">
           <ShieldCheck size={17} />
-          Dossier lokaal opgeslagen in deze browser
+          {!cloud.linked
+            ? 'Dossier lokaal opgeslagen in deze browser'
+            : cloud.error
+              ? 'Lokaal opgeslagen, nog niet online'
+              : cloud.busy || cloud.dirty
+                ? 'Online opslaan…'
+                : 'Versleuteld online opgeslagen'}
         </span>
         <span className="flex gap-5">
           <button onClick={() => help.current?.showModal()}>

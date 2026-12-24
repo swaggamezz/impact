@@ -117,3 +117,27 @@ export const guard = (request: Request, methods: string[]) => {
   }
   return json(401, { code: 'access_denied', error: 'Toegangscode ontbreekt of klopt niet.' })
 }
+
+const failedKeys = new Map<string, { count: number; resetAt: number }>()
+
+/** Controleert de sleutel van het online dossier. Geeft een foutresponse of null. */
+export const checkDossierKey = (
+  request: Request,
+  hash: (value: string) => string,
+  expectedHash: string,
+) => {
+  const ip = getClientIp(request)
+  if (currentCount(failedKeys, ip) >= MAX_FAILED_CODES) {
+    return json(429, {
+      code: 'dossier_blocked',
+      error: 'Te vaak een verkeerd wachtwoord. Wacht een kwartier.',
+    })
+  }
+  const provided = request.headers.get('x-dossier-key') ?? ''
+  if (provided && safeEqual(hash(provided), expectedHash)) {
+    failedKeys.delete(ip)
+    return null
+  }
+  increment(failedKeys, ip, FAILED_CODE_WINDOW_MS)
+  return json(403, { code: 'dossier_denied', error: 'Dit wachtwoord klopt niet.' })
+}

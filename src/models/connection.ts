@@ -79,6 +79,8 @@ export interface Connection {
   /** Letterlijk citaat uit het document. */
   evidence?: string
   createdAt: string
+  /** Laatste wijziging; de nieuwste wint bij het gelijk zetten van apparaten. */
+  updatedAt?: string
   kvkChecked?: boolean
   sourceFile?: string
   uploadedAt?: string
@@ -94,7 +96,6 @@ export const REQUIRED_FIELDS: Array<keyof Connection> = [
   'tenaamstelling',
   'kvkNumber',
   'iban',
-  'authorizedSignatory',
   'telemetryCode',
   'deliveryStreet',
   'deliveryHouseNumber',

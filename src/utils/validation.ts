@@ -29,7 +29,6 @@ const REQUIRED_FIELD_MESSAGES: Partial<Record<keyof Connection, string>> = {
   tenaamstelling: 'Tenaamstelling is verplicht.',
   kvkNumber: 'KvK-nummer is verplicht.',
   iban: 'IBAN is verplicht.',
-  authorizedSignatory: 'Tekenbevoegde volgens KvK is verplicht.',
   telemetryCode:
     'Telemetriecode / Meetcode is verplicht. Kies ONBEKEND als je dit niet weet.',
   deliveryStreet: 'Straat van leveringsadres is verplicht.',
@@ -291,6 +290,10 @@ export const validateConnectionWarnings = (
   ) {
     warnings.telemetryCode =
       'Telemetriecode staat op ONBEKEND. Voeg deze later toe indien mogelijk.'
+  }
+  if (!hasValue(connection.authorizedSignatory)) {
+    warnings.authorizedSignatory =
+      'Nog niet ingevuld. Impact Energy heeft deze naam nodig om te laten tekenen.'
   }
   if (connection.addressWarning) {
     warnings.deliveryStreet = connection.addressWarning

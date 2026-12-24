@@ -17,6 +17,8 @@ import { useUploads } from '../contexts/uploadContext'
 import { useConnections } from '../hooks/useConnections'
 import { demoMode } from '../services/storageService'
 import { missing, startDemo } from '../utils/dossier'
+import { CloudStorage } from '../components/CloudStorage'
+import { getCloudState } from '../services/cloudSync'
 import { Landscape } from '../components/Landscape'
 export function HomePage() {
   const { connections, reset } = useConnections()
@@ -63,7 +65,9 @@ export function HomePage() {
   async function clear() {
     if (
       !confirm(
-        'Alle opgeslagen aansluitingen, uploads en concepten in deze browser wissen? Dit kun je niet ongedaan maken.',
+        getCloudState().linked
+          ? 'Alle aansluitingen wissen, ook online en op je andere apparaten? Wil je alleen dit apparaat leegmaken, kies dan eerst Loskoppelen bij Online opslag.'
+          : 'Alle opgeslagen aansluitingen, uploads en concepten in deze browser wissen? Dit kun je niet ongedaan maken.',
       )
     )
       return
@@ -145,6 +149,7 @@ export function HomePage() {
           </b>
         </Link>
       )}
+      {!demoMode && <CloudStorage />}
       {!demoMode && (
         <div className="trial">
           <BookOpen size={22} />

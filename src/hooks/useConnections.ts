@@ -5,6 +5,7 @@ import {
   deleteConnection,
   getAllConnections,
   saveConnection,
+  STORAGE_EVENT,
 } from '../services/storageService'
 
 export const useConnections = () => {
@@ -20,14 +21,22 @@ export const useConnections = () => {
 
   useEffect(() => {
     let disposed = false
-    getAllConnections().then((data) => {
-      if (!disposed) {
-        setConnections(data)
-        setLoading(false)
-      }
-    })
+    const load = () =>
+      void getAllConnections().then((data) => {
+        if (!disposed) {
+          setConnections(data)
+          setLoading(false)
+        }
+      })
+    // Een ander apparaat heeft iets gewijzigd: direct laten zien.
+    const onChange = (event: Event) => {
+      if ((event as CustomEvent).detail === 'sync') load()
+    }
+    load()
+    window.addEventListener(STORAGE_EVENT, onChange)
     return () => {
       disposed = true
+      window.removeEventListener(STORAGE_EVENT, onChange)
     }
   }, [refresh])
 

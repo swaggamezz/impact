@@ -5,6 +5,7 @@ import { join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import extractFunction from './api/extract'
+import dossierFunction from './api/dossier'
 import filesFunction from './api/files'
 import sessionFunction from './api/session'
 import kvkSearchFunction from './api/kvk/search'
@@ -122,6 +123,7 @@ export default defineConfig(({ mode }) => {
       react(),
       pdfjsAssets(),
       createDevApiPlugin('/api/extract', extractFunction.fetch),
+      createDevApiPlugin('/api/dossier', dossierFunction.fetch),
       createDevApiPlugin('/api/files', filesFunction.fetch),
       createDevApiPlugin('/api/session', sessionFunction.fetch),
       createDevApiPlugin('/api/kvk/search', kvkSearchFunction.fetch),

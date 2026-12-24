@@ -12,6 +12,10 @@ async function handler(request: Request) {
   return json(200, {
     access,
     aiProvider: access === 'ok' ? (hasApiKey() ? 'claude' : hasGroqKey() ? 'groq' : 'none') : undefined,
+    dossier:
+      access === 'ok'
+        ? Boolean(process.env.DOSSIER_KEY_HASH?.trim() && process.env.BLOB_READ_WRITE_TOKEN)
+        : undefined,
     kvkTestMode: access === 'ok' ? isKvkTestMode() : undefined,
   })
 }

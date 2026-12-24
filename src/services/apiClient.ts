@@ -160,6 +160,8 @@ export const readResultStream = async (response: Response): Promise<unknown> => 
 export type SessionState = {
   access: 'ok' | 'invalid' | 'missing' | 'blocked' | 'not_configured'
   aiProvider?: 'claude' | 'groq' | 'none'
+  /** Of de online opslag op de server is ingesteld. */
+  dossier?: boolean
   kvkTestMode?: boolean
 }
 

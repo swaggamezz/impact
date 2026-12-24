@@ -22,6 +22,40 @@ const canUseIndexedDb = () =>
   typeof indexedDB !== 'undefined' &&
   typeof indexedDB.open === 'function'
 
+const TOMBSTONE_KEY = 'impact-energy.deleted'
+export const STORAGE_EVENT = 'impact:dossier-gewijzigd'
+
+/** Wat hier gewist is, met tijdstip. Nodig om het ook op andere apparaten te wissen. */
+export type Tombstones = Record<string, string>
+export const readTombstones = (): Tombstones => {
+  try {
+    return JSON.parse(localStorage.getItem(TOMBSTONE_KEY) ?? '{}') as Tombstones
+  } catch {
+    return {}
+  }
+}
+const writeTombstones = (tombstones: Tombstones) => {
+  try {
+    localStorage.setItem(TOMBSTONE_KEY, JSON.stringify(tombstones))
+  } catch {
+    // Zonder opslagruimte komt een gewiste aansluiting hooguit terug.
+  }
+}
+const markDeleted = (ids: string[]) => {
+  if (demoMode || ids.length === 0) return
+  const now = new Date().toISOString()
+  writeTombstones({ ...readTombstones(), ...Object.fromEntries(ids.map((id) => [id, now])) })
+}
+const announce = (source: 'user' | 'sync') => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(STORAGE_EVENT, { detail: source }))
+  }
+}
+const stamp = (connection: ConnectionDraft): ConnectionDraft => ({
+  ...migrateConnection(connection),
+  updatedAt: new Date().toISOString(),
+})
+
 const requestToPromise = <T>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
@@ -349,21 +383,16 @@ export const getConnectionById = async (
 }
 
 export const saveConnection = async (connection: ConnectionDraft) => {
-  const normalized = migrateConnection(connection)
-  if (!canUseIndexedDb()) {
-    const connections = readLocalStorage()
-    const next = connections.filter((item) => item.id !== normalized.id)
-    writeLocalStorage([...next, normalized])
-    return
-  }
-
-  await withStore('readwrite', (store) =>
-    requestToPromise(store.put(normalized)),
-  )
+  await writeConnections([stamp(connection)])
+  announce('user')
 }
 
 export const saveConnections = async (connections: ConnectionDraft[]) => {
-  const normalized = migrateConnections(connections)
+  await writeConnections(connections.map(stamp))
+  announce('user')
+}
+
+const writeConnections = async (normalized: ConnectionDraft[]) => {
   if (!canUseIndexedDb()) {
     const ids = new Set(normalized.map((item) => item.id))
     writeLocalStorage([
@@ -377,24 +406,53 @@ export const saveConnections = async (connections: ConnectionDraft[]) => {
     Promise.all(normalized.map((item) => requestToPromise(store.put(item)))),
   )
 }
-export const deleteConnection = async (id: string) => {
+
+const removeConnections = async (ids: string[]) => {
   if (!canUseIndexedDb()) {
-    const connections = readLocalStorage()
-    writeLocalStorage(connections.filter((item) => item.id !== id))
+    const removed = new Set(ids)
+    writeLocalStorage(readLocalStorage().filter((item) => !removed.has(item.id)))
     return
   }
 
-  await withStore('readwrite', (store) => requestToPromise(store.delete(id)))
+  await withStore('readwrite', (store) =>
+    Promise.all(ids.map((id) => requestToPromise(store.delete(id)))),
+  )
+}
+
+export const deleteConnection = async (id: string) => {
+  await removeConnections([id])
+  markDeleted([id])
+  announce('user')
+}
+
+/** Neemt de samengevoegde stand van alle apparaten over, zonder tijdstempels te wijzigen. */
+export const applySyncedDossier = async (
+  save: ConnectionDraft[],
+  remove: string[],
+  tombstones: Tombstones,
+  before: Tombstones,
+) => {
+  if (save.length > 0) await writeConnections(migrateConnections(save))
+  if (remove.length > 0) await removeConnections(remove)
+  // Wat tijdens het gelijk zetten is gewist, mag niet verdwijnen.
+  const recent = Object.entries(readTombstones()).filter(([id, at]) => before[id] !== at)
+  writeTombstones({ ...tombstones, ...Object.fromEntries(recent) })
+  if (save.length > 0 || remove.length > 0) announce('sync')
 }
 
 export const clearAllConnections = async () => {
+  const ids = (await getAllConnections()).map((item) => item.id)
   localStore().removeItem(FALLBACK_KEY)
   if (!canUseIndexedDb()) {
+    markDeleted(ids)
+    announce('user')
     return
   }
 
   try {
     await withStore('readwrite', (store) => requestToPromise(store.clear()))
+    markDeleted(ids)
+    announce('user')
   } catch {
     throw new Error('Wissen is niet gelukt.')
   }

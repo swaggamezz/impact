@@ -57,9 +57,7 @@ describe('validation helpers', () => {
     expect(errors.tenaamstelling).toBe('Tenaamstelling is verplicht.')
     expect(errors.kvkNumber).toBe('KvK-nummer is verplicht.')
     expect(errors.iban).toBe('IBAN is verplicht.')
-    expect(errors.authorizedSignatory).toBe(
-      'Tekenbevoegde volgens KvK is verplicht.',
-    )
+    expect(errors.authorizedSignatory).toBeUndefined()
     expect(errors.telemetryCode).toBeUndefined()
     expect(errors.deliveryPostcode).toBe(
       'Postcode van leveringsadres is verplicht.',

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Check, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
+import { CompanyFill } from '../components/CompanyFill'
 import { ConnectionForm } from '../components/ConnectionForm'
 import { useReview } from '../contexts/reviewContext'
 import { useConnections } from '../hooks/useConnections'
@@ -257,6 +258,21 @@ export function ReviewPage() {
             <p className="text-sm mb-3 break-words">
               Gelezen in het document: “{current.evidence}”
             </p>
+          )}
+          {items.length > 1 && (
+            <div className="panel mb-3 !py-3">
+              <CompanyFill
+                items={items}
+                chosen={items}
+                busy={saving}
+                apply={(_, after) => {
+                  const filled = new Map(after.map((c) => [c.id, c]))
+                  setPendingConnections((prev) =>
+                    prev.map((c) => filled.get(c.id) ?? c),
+                  )
+                }}
+              />
+            </div>
           )}
           <ConnectionForm
             key={current.id}
