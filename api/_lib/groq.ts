@@ -3,6 +3,8 @@ import { COLUMN_FIELDS, COLUMNS_PROMPT, PRODUCTS, SEGMENTS, SYSTEM_PROMPT, TELEM
 
 const API_URL = 'https://api.groq.com/openai/v1/chat/completions'
 const TEXT_MODEL = 'openai/gpt-oss-120b'
+// Heeft een eigen daglimiet. Minder nauwkeurig, dus alleen als de eerste op is.
+const BACKUP_TEXT_MODEL = 'openai/gpt-oss-20b'
 const VISION_MODEL = 'qwen/qwen3.8-27b'
 // Het gratis account telt vraag + maximaal antwoord samen mee per minuut (8000 tokens).
 const MAX_OUTPUT_TOKENS = 3200
@@ -26,6 +28,9 @@ Geef alleen JSON: {"customer":{...},"connections":[{...}],"warning":""}. Laat el
 
 const COLUMNS_OUTPUT = `Geef alleen JSON: {"columns":[{"index":0,"field":"eanCode"}]}. Toegestane velden: ${COLUMN_FIELDS.join(', ')}, geen.`
 
+const BACKUP_WARNING =
+  'De daglimiet van het beste gratis AI-model is op. Dit document is met een kleiner model gelezen; controleer het extra goed.'
+
 const failure = (status: number, code: string, error: string, retryable = false): { failure: ApiFailure } => ({
   failure: { status, code, error, retryable },
 })
@@ -36,11 +41,26 @@ export type GroqInput =
   | { mode: 'columns'; text: string }
   | { mode: 'document'; text: string; images: string[]; hint: string }
 
-export const runGroq = async (
-  input: GroqInput,
-  signal: AbortSignal,
-): Promise<{ data: unknown } | { failure: ApiFailure }> => {
+type GroqResult = { data: unknown } | { failure: ApiFailure }
+
+export const runGroq = async (input: GroqInput, signal: AbortSignal): Promise<GroqResult> => {
   const images = input.mode === 'document' ? input.images : []
+  if (images.length) return callGroq(VISION_MODEL, input, images, signal)
+  const result = await callGroq(TEXT_MODEL, input, images, signal)
+  if (!('failure' in result) || result.failure.code !== 'daily_limit') return result
+  const backup = await callGroq(BACKUP_TEXT_MODEL, input, images, signal)
+  if ('data' in backup && input.mode === 'document' && typeof backup.data === 'object' && backup.data) {
+    return { data: { ...backup.data, warning: BACKUP_WARNING } }
+  }
+  return backup
+}
+
+const callGroq = async (
+  model: string,
+  input: GroqInput,
+  images: string[],
+  signal: AbortSignal,
+): Promise<GroqResult> => {
   const system =
     input.mode === 'columns' ? `${COLUMNS_PROMPT}\n\n${COLUMNS_OUTPUT}` : `${RULES}\n${OUTPUT}`
   const text =
@@ -59,7 +79,7 @@ export const runGroq = async (
         Authorization: `Bearer ${process.env.GROQ_API_KEY?.trim()}`,
       },
       body: JSON.stringify({
-        model: images.length ? VISION_MODEL : TEXT_MODEL,
+        model,
         temperature: 0,
         max_completion_tokens: MAX_OUTPUT_TOKENS,
         reasoning_effort: images.length ? 'none' : 'low',
@@ -114,7 +134,7 @@ export const runGroq = async (
     usage?: { prompt_tokens?: number; completion_tokens?: number }
   }
   console.info(
-    'Groq', images.length ? 'beeld' : 'tekst', result.usage?.prompt_tokens, result.usage?.completion_tokens,
+    'Groq', model, result.usage?.prompt_tokens, result.usage?.completion_tokens,
     'per minuut', response.headers.get('x-ratelimit-limit-tokens'),
     'verzoeken', response.headers.get('x-ratelimit-remaining-requests'),
   )

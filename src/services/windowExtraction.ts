@@ -231,6 +231,12 @@ const nameOf = (customer: unknown) =>
     ? str(customer.tenaamstelling) || str(customer.legalName) || str(customer.tradeName) || str(customer.name)
     : ''
 
+const DELIVERY_LABEL = /(lever\w*|aansluit\w*|object|verbruiks?|installatie|locatie)\s*-?\s*adres|adres\s+(van\s+)?(levering|aansluiting)|verbruiksplaats/i
+const COMPANY_LABEL = /(vestigings|bezoek|bedrijfs|kantoor|statutair\w*\s*)adres/i
+
+/** Alleen een vestigingsadres: waarschijnlijk ook het leveringsadres, maar dat moet iemand bevestigen. */
+const usesCompanyAddress = (text: string) => COMPANY_LABEL.test(text) && !DELIVERY_LABEL.test(text)
+
 /** Voor een AI met kleine limieten: leest het document in stukken en voegt die samen. */
 export const extractInWindows = async (
   pages: SourcePage[],
@@ -359,6 +365,7 @@ export const extractInWindows = async (
     ]
   }
 
+  const companyAddress = usesCompanyAddress(windows.map(textOf).join('\n'))
   const connections = mergeByEan(
     answers.flatMap(({ data, window }, index) => {
       if (str(data.warning)) warnings.push(str(data.warning))
@@ -375,8 +382,12 @@ export const extractInWindows = async (
         .map((item) => {
           const checked = verifyAgainstText(item, sourceText)
           const ean = checked.eanCode ?? ''
-          return ean && !hasValidEanChecksum(ean) && !sourceText.includes(ean)
-            ? { ...checked, uncertainFields: [...new Set([...(checked.uncertainFields ?? []), 'eanCode'])] }
+          const doubtful = [
+            ...(ean && !hasValidEanChecksum(ean) && !sourceText.includes(ean) ? ['eanCode'] : []),
+            ...(companyAddress ? DELIVERY_FIELDS.filter((field) => checked[field]) : []),
+          ]
+          return doubtful.length > 0
+            ? { ...checked, uncertainFields: [...new Set([...(checked.uncertainFields ?? []), ...doubtful])] }
             : checked
         })
     }),
@@ -386,6 +397,9 @@ export const extractInWindows = async (
   const missing = [...new Set(findReliableEanCodes(windows.map(textOf).join('\n')))].filter(
     (ean) => !final.has(ean),
   )
+  if (companyAddress && connections.some((item) => item.deliveryStreet)) {
+    warnings.push('Er staat alleen een vestigingsadres in het document. Controleer of dat ook het leveringsadres is.')
+  }
   if (missing.length > 0) {
     warnings.push(
       `Controleer of deze EAN-codes ook een aansluiting zijn: ${missing.slice(0, 10).join(', ')}${
